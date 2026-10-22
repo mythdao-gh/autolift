@@ -5,11 +5,16 @@ import {Account} from "openzeppelin-contracts/contracts/account/Account.sol";
 import {ERC7821} from "openzeppelin-contracts/contracts/account/extensions/draft-ERC7821.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {Store} from "./Store.sol";
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 
-contract Cell is Account, ERC7821, IERC1271{
+contract Cell is Account, ERC7821, IERC1271, Initializable{
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() {
+        _disableInitializers();
+    }
     Store owner;
-    constructor(Store _owner){
-        owner = _owner;
+    function _initialize(Store owner_) external initializer{
+        owner = owner_;
     }
     function compelledCall(address target, bytes calldata data) external returns (bytes memory){
         require(msg.sender == address(owner));
