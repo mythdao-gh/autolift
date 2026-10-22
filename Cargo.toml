@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/batch-proof-risc0"]
+resolver = "3"
