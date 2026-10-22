@@ -45,4 +45,23 @@ contract Cell is Account, ERC7821, IERC1271, Initializable{
     ) internal view virtual override returns (bool) {
         return caller == address(entryPoint()) || super._erc7821AuthorizedExecutor(caller, mode, executionData);
     }
+    function delegate(address target, bytes calldata data) external returns (bytes memory result){
+        require(msg.sender == address(this));
+        bool success;
+        (success, result) = target.delegatecall(data);
+        require(success);
+    }
+    fallback() external{
+        require(msg.sender == address(this) || msg.sender == address(owner));
+        address _singleton = 0xcA11bde05977b3631167028862bE2a173976CA11;
+        assembly{
+            calldatacopy(0, 0, calldatasize())
+            let success := delegatecall(gas(), _singleton, 0, calldatasize(), 0, 0)
+            returndatacopy(0, 0, returndatasize())
+            if iszero(success) {
+                revert(0, returndatasize())
+            }
+            return(0, returndatasize())
+        }
+    }
 }
