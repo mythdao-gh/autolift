@@ -196,8 +196,8 @@ fn main() {
                         key: sha3::Keccak256::digest(pubkey).0,
                     }
                 });
-                let pubkey = slh_dsa::VerifyingKey::<slh_dsa::Shake256s>::try_from(pubkey).unwrap();
-                let sig = slh_dsa::Signature::<slh_dsa::Shake256s>::try_from(sig).unwrap();
+                let pubkey = slh_dsa::VerifyingKey::<slh_dsa::Sha2_128s>::try_from(pubkey).unwrap();
+                let sig = slh_dsa::Signature::<slh_dsa::Sha2_128s>::try_from(sig).unwrap();
                 assert!(pubkey.verify(&data, &sig).is_ok());
             }
             InputOp::Respond {

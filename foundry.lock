@@ -19,5 +19,11 @@
   },
   "lib/risc0-ethereum": {
     "rev": "3aa137844818f0f44e6b2962b6eb958f26d04be7"
+  },
+  "lib/slhdsa-solidity": {
+    "tag": {
+      "name": "v0.1.0",
+      "rev": "30b9d8bdeb2cf28a6fb7f8885b83f14b07049dc6"
+    }
   }
 }

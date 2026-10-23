@@ -4,8 +4,9 @@ pragma solidity ^0.8.13;
 import {Account} from "openzeppelin-contracts/contracts/account/Account.sol";
 import {ERC7821} from "openzeppelin-contracts/contracts/account/extensions/draft-ERC7821.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
-import {Store} from "./Store.sol";
 import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
+import {SLHDSA} from "slhdsa-solidity/SLHDSA.sol";
+import {Store} from "./Store.sol";
 
 contract Cell is Account, ERC7821, IERC1271, Initializable{
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -32,7 +33,11 @@ contract Cell is Account, ERC7821, IERC1271, Initializable{
     }
     function _rawSignatureValidation(bytes32 hash, bytes calldata signature) internal view override returns (bool){
         uint256 i = uint256(keccak256(abi.encodePacked(hash, address(this), signature)));
-        return owner.sig(i);
+        if(owner.sig(i))return true;
+        bytes memory message = new bytes(32);
+        for(i = 0; i < 32; i++)message[i] = hash[i];
+        if(SLHDSA.verify(0,pubkey,message,signature))return true;
+        return false;
     }
     function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4 magicValue){
         if(_rawSignatureValidation(hash, signature))return msg.sig;
