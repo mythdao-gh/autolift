@@ -5,6 +5,7 @@ import {Account} from "openzeppelin-contracts/contracts/account/Account.sol";
 import {ERC7821} from "openzeppelin-contracts/contracts/account/extensions/draft-ERC7821.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
+import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SLHDSA} from "slhdsa-solidity/SLHDSA.sol";
 import {Store} from "./Store.sol";
 
@@ -25,7 +26,7 @@ contract Cell is Account, ERC7821, IERC1271, Initializable{
     }
     function compelledTransfer(IERC20 coin,uint256 n) external{
         require(msg.sender == address(owner));
-        require(coin.transfer(address(owner), n))
+        require(coin.transfer(address(owner), n));
     }
     function requestFunds(bytes calldata fundsData) external{
         require(msg.sender == address(this));
@@ -40,7 +41,7 @@ contract Cell is Account, ERC7821, IERC1271, Initializable{
         return false;
     }
     function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4 magicValue){
-        if(_rawSignatureValidation(hash, signature))return msg.sig;
+        if(_rawSignatureValidation(hash, signature))return IERC1271.isValidSignature.selector;
         return 0xffffffff;
     }
     function _erc7821AuthorizedExecutor(

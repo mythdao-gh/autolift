@@ -6,12 +6,12 @@ import {SignatureChecker} from "openzeppelin-contracts/contracts/utils/cryptogra
 import {Strings} from "openzeppelin-contracts/contracts/utils/Strings.sol";
 import {IBeacon} from "openzeppelin-contracts/contracts/proxy/beacon/IBeacon.sol";
 import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
-import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
+import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/access/OwnableUpgradeable.sol";
 import {ERC1967Utils} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {Cell} from "./Cell.sol";
 import {CellProxy} from "./CellProxy.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
-import "https://github.com/UMAprotocol/protocol/blob/7a93650a7494eaee83756382a18ecf11314499cf/packages/core/contracts/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
+import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 
 contract Store is IBeacon, Initializable, OwnableUpgradeable{
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -24,7 +24,7 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     }
     struct Id{
         bytes32 id;
-        address coinowner;
+        address coinOwner;
     }
     mapping(uint248 => uint256) sigs;
     mapping(bytes32 => Request) requests;
@@ -34,28 +34,37 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     uint64 requestCounter;
     OptimisticOracleV3Interface oov3;
     mapping(bytes32 => Id) stmtsToIds;
-    event Request(Cell cell,bytes fundsData,uint64 ctr);
+    event FundsRequested(Cell cell,bytes fundsData,uint64 ctr);
 
 
     Cell prototypeCell;
+    event ConfigSet(IRiscZeroVerifier verifier, bytes32 imageId, OptimisticOracleV3Interface oov3);
     function _initialize(address owner) external initializer{
         __Ownable_init(owner);
         prototypeCell = new Cell();
+    }
+    /// @dev Per-chain deployment configuration (RiscZero verifier, guest image id, UMA OOv3).
+    /// Mainnet defaults live in script/Deploy.s.sol; other chains are configured as their
+    /// addresses are confirmed (master plan OQ-2).
+    function setConfig(IRiscZeroVerifier verifier_, bytes32 imageId_, OptimisticOracleV3Interface oov3_) external onlyOwner{
+        verifier = verifier_;
+        imageId = imageId_;
+        oov3 = oov3_;
+        emit ConfigSet(verifier_, imageId_, oov3_);
     }
     function upgrade(address newStoreImplementation, bytes calldata data) external onlyOwner{
         ERC1967Utils.upgradeToAndCall(newStoreImplementation, data);
     }
     function implementation() external view returns (address){
-        return prototypeCell;
+        return address(prototypeCell);
     }
-    function pkOfSender() external view returns(bytes pubkey){
-        pubkey = cellPubKeys[Cell(msg.sender.payable())];
+    function pkOfSender() external view returns(bytes memory pubkey){
+        pubkey = cellPubKeys[Cell(payable(msg.sender))];
         require(pubkey.length != 0);
     }
-    function newCellProxy(bytes pubkey) external returns(CellProxy proxy){
-        CellProxy proxy = new CellProxy{salt:keccak256(abi.encodepacked(pubkey))}(this);
-        cellPubKeys[Cell(address(proxy).payable())] = pubkey;
-        return proxy;
+    function newCellProxy(bytes calldata pubkey) external returns(CellProxy proxy){
+        proxy = new CellProxy{salt:keccak256(abi.encodePacked(pubkey))}(this);
+        cellPubKeys[Cell(payable(address(proxy)))] = pubkey;
     }
     function sig(uint256 i) external view returns (bool){
         return sigs[uint248(i >> 8)] >> (i & 255) & 1 == 1;
@@ -65,11 +74,11 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     }
     function requestFunds(Cell cell, bytes memory fundsData) external{
         require(msg.sender == address(cell));
-        bytes32 id = keccak256(abi.encodePacked(address(cell),counter,fundsData));
+        bytes32 id = keccak256(abi.encodePacked(address(cell),requestCounter,fundsData));
         requests[id].cell = cell;
         requests[id].fundsData = fundsData;
-        emit Request(cell,fundsData,counter);
-        counter++;
+        emit FundsRequested(cell,fundsData,requestCounter);
+        requestCounter++;
     }
     function proposeExterns(bytes calldata externs, address coinOwner) external{
         uint256 i = 0;
@@ -80,13 +89,13 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
             if(op == 0x0){
                 bytes32 hash = bytes32(externs[i:i+32]);
                 i += 32;
-                stmt = abi.encodePacked("The following is a valid Litecoin block hash:",Strings.toHexString(bytes(hash)));
+                stmt = abi.encodePacked("The following is a valid Litecoin block hash:",Strings.toHexString(uint256(hash)));
             }else{
                 revert("unknown op");
             }
             require(stmtsToIds[keccak256(stmt)].id == bytes32(0));
             bytes32 id = oov3.assertTruthWithDefaults(stmt,address(this));
-            Assertion assertion = oov3.getAssertion(id);
+            OptimisticOracleV3Interface.Assertion memory assertion = oov3.getAssertion(id);
             require(assertion.currency.transferFrom(coinOwner, address(this), assertion.bond));
             stmtsToIds[keccak256(stmt)].id = id;
             stmtsToIds[keccak256(stmt)].coinOwner = coinOwner;
@@ -153,7 +162,7 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
                 if(op == 0x3){
                     bytes32 hash = bytes32(actions[i:i+32]);
                     i += 32;
-                    Assertion assertion = oov3.getAssertion(stmtsToIds[hash].id);
+                    OptimisticOracleV3Interface.Assertion memory assertion = oov3.getAssertion(stmtsToIds[hash].id);
                     require(oov3.settleAndGetAssertionResult(stmtsToIds[hash].id));
                     uint256 fee = assertion.bond >> 5;
                     cell.compelledTransfer(assertion.currency, fee);
