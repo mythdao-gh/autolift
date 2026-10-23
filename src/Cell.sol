@@ -36,7 +36,7 @@ contract Cell is Account, ERC7821, IERC1271, Initializable{
         if(owner.sig(i))return true;
         bytes memory message = new bytes(32);
         for(i = 0; i < 32; i++)message[i] = hash[i];
-        if(SLHDSA.verify(0,pubkey,message,signature))return true;
+        if(SLHDSA.verify(0,owner.pkOfSender(),message,signature))return true;
         return false;
     }
     function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4 magicValue){

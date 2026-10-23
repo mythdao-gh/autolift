@@ -28,7 +28,7 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     }
     mapping(uint248 => uint256) sigs;
     mapping(bytes32 => Request) requests;
-    mapping(Cell => bytes32) cellPubKeys;
+    mapping(Cell => bytes) cellPubKeys;
     IRiscZeroVerifier verifier;
     bytes32 imageId;
     uint64 requestCounter;
@@ -48,7 +48,11 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     function implementation() external view returns (address){
         return prototypeCell;
     }
-    function newCellProxy(bytes32 pubkey) external returns(CellProxy proxy){
+    function pkOfSender() external returns(bytes pubkey){
+        pubkey = cellPubKeys[Cell(msg.sender.payable())];
+        require(pubkey.length != 0);
+    }
+    function newCellProxy(bytes pubkey) external returns(CellProxy proxy){
         CellProxy proxy = new CellProxy{salt:keccak256(abi.encodepacked(pubkey))}(this);
         cellPubKeys[Cell(address(proxy).payable())] = pubkey;
         return proxy;
@@ -143,7 +147,7 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
                 if(op == 0x2){
                     bytes32 key = bytes32(actions[i:i + 32]);
                     i += 32;
-                    require(cellPubKeys[cell] == key);
+                    require(keccak256(cellPubKeys[cell]) == key);
                     continue;
                 }
                 if(op == 0x3){
