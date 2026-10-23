@@ -5,7 +5,7 @@ import {Account} from "openzeppelin-contracts/contracts/account/Account.sol";
 import {ERC7821} from "openzeppelin-contracts/contracts/account/extensions/draft-ERC7821.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {Store} from "./Store.sol";
-import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
 
 contract Cell is Account, ERC7821, IERC1271, Initializable{
     /// @custom:oz-upgrades-unsafe-allow constructor

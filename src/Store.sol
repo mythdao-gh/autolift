@@ -4,20 +4,20 @@ pragma solidity ^0.8.13;
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SignatureChecker} from "openzeppelin-contracts/contracts/utils/cryptography/SignatureChecker.sol";
 import {Strings} from "openzeppelin-contracts/contracts/utils/Strings.sol";
-import {IBeacon} from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
-import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
-import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+import {IBeacon} from "openzeppelin-contracts/contracts/proxy/beacon/IBeacon.sol";
+import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
+import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
+import {ERC1967Utils} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {Cell} from "./Cell.sol";
 import {CellProxy} from "./CellProxy.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
 import "https://github.com/UMAprotocol/protocol/blob/7a93650a7494eaee83756382a18ecf11314499cf/packages/core/contracts/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 
-contract Store is IBeacon, Initializable{
+contract Store is IBeacon, Initializable, OwnableUpgradeable{
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
         _disableInitializers();
     }
-    address _owner;
     struct Request{
         bytes fundsData;
         Cell cell;
@@ -39,16 +39,11 @@ contract Store is IBeacon, Initializable{
 
     Cell prototypeCell;
     function _initialize(address owner) external initializer{
-        _owner = owner;
+        __Ownable_init(owner);
         prototypeCell = new Cell();
     }
-    function upgrade(address newStoreImplementation, bytes calldata data) external{
-        require(msg.sender == _owner);
+    function upgrade(address newStoreImplementation, bytes calldata data) external onlyOwner{
         ERC1967Utils.upgradeToAndCall(newStoreImplementation, data);
-    }
-    function setOwner(address newOwner) external{
-        require(msg.sender == _owner);
-        _owner = newOwner;
     }
     function implementation() external view returns (address){
         return prototypeCell;
@@ -59,10 +54,10 @@ contract Store is IBeacon, Initializable{
         return proxy;
     }
     function sig(uint256 i) external view returns (bool){
-        return sigs[uint248(i >> 8)] >> (i & 7) & 1 == 1;
+        return sigs[uint248(i >> 8)] >> (i & 255) & 1 == 1;
     }
     function mintSig(uint256 i) internal{
-        sigs[uint248(i >> 8)] |= (1 << (i & 7));
+        sigs[uint248(i >> 8)] |= (1 << (i & 255));
     }
     function requestFunds(Cell cell, bytes memory fundsData) external{
         require(msg.sender == address(cell));
