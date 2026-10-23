@@ -48,7 +48,7 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     function implementation() external view returns (address){
         return prototypeCell;
     }
-    function pkOfSender() external returns(bytes pubkey){
+    function pkOfSender() external view returns(bytes pubkey){
         pubkey = cellPubKeys[Cell(msg.sender.payable())];
         require(pubkey.length != 0);
     }
