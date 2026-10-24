@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/build-bytecode.mjs && vite",
-    "build": "node scripts/build-bytecode.mjs && vite build",
-    "check": "svelte-check --tsconfig ./tsconfig.json"
+    "dev": "node ../scripts/panel-bytecode.mjs && vite",
+    "build": "node ../scripts/panel-bytecode.mjs && vite build",
+    "check": "node node_modules/svelte-check/bin/svelte-check --tsconfig ./tsconfig.json"
   }
 }
