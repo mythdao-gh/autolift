@@ -206,6 +206,21 @@
       "id": 1,
       "blockHash": "0x9999999999999999999999999999999999999999999999999999999999999999",
       "statement": "The following is a valid Bitcoin block hash:0x9999999999999999999999999999999999999999999999999999999999999999"
+    },
+    {
+      "id": 0,
+      "blockHash": "0x00ffaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "statement": "The following is a valid Litecoin block hash:0xffaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": 1,
+      "blockHash": "0x0000001111111111111111111111111111111111111111111111111111111111",
+      "statement": "The following is a valid Bitcoin block hash:0x1111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "id": 0,
+      "blockHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "statement": "The following is a valid Litecoin block hash:0x00"
     }
   ]
 }

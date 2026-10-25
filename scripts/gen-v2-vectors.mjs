@@ -127,6 +127,23 @@ const templates = [
     blockHash: "0x" + "99".repeat(32),
     statement: renderStatementTemplate(1, "0x" + "99".repeat(32)),
   },
+  // Leading-zero-byte hashes pin the OZ Strings.toHexString minimal-length semantics
+  // (padded rendering here would disagree with proposeExterns on-chain).
+  {
+    id: 0,
+    blockHash: "0x00ff" + "aa".repeat(30),
+    statement: renderStatementTemplate(0, "0x00ff" + "aa".repeat(30)),
+  },
+  {
+    id: 1,
+    blockHash: "0x000000" + "11".repeat(29),
+    statement: renderStatementTemplate(1, "0x000000" + "11".repeat(29)),
+  },
+  {
+    id: 0,
+    blockHash: "0x" + "00".repeat(32),
+    statement: renderStatementTemplate(0, "0x" + "00".repeat(32)),
+  },
 ];
 
 const outCases = cases.map((c) => {

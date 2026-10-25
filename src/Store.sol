@@ -196,8 +196,12 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
             }
             if(op == 0x1 || op == 0x3){
                 Cell cell;
+                bytes32 reqId;
+                bool hasReq;
                 if(op == 0x1){
-                    Request storage req = requests[bytes32(actions[i:i + 32])];
+                    reqId = bytes32(actions[i:i + 32]);
+                    hasReq = true;
+                    Request storage req = requests[reqId];
                     i += 32;
                     require(keccak256(req.fundsData) == bytes32(actions[i:i + 32]));
                     i += 32;
@@ -245,11 +249,43 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
                 if(op == 0x3){
                     bytes32 hash = bytes32(actions[i:i+32]);
                     i += 32;
-                    OptimisticOracleV3Interface.Assertion memory assertion = oov3.getAssertion(stmtsToIds[hash].id);
-                    require(oov3.settleAndGetAssertionResult(stmtsToIds[hash].id));
+                    bytes32 assertionId = stmtsToIds[hash].id;
+                    OptimisticOracleV3Interface.Assertion memory assertion = oov3.getAssertion(assertionId);
+                    // Idempotent settle (canonical OOV3's settle reverts on already-
+                    // settled assertions): a settled statement just requires the stored
+                    // result; the bond/fee flows happen once, at settlement.
+                    if(assertion.settled){
+                        require(oov3.getAssertionResult(assertionId));
+                        continue;
+                    }
+                    require(oov3.settleAndGetAssertionResult(assertionId));
                     uint256 fee = assertion.bond >> 5;
                     cell.compelledTransfer(assertion.currency, fee);
                     require(assertion.currency.transfer(stmtsToIds[hash].coinOwner, assertion.bond + fee));
+                    continue;
+                }
+                // Settle (op 0x1 sub-op 0x4): pays the funding refund+reward in the
+                // policy's coin from the Store's holdings, atomically with the proven
+                // effects (plan §4.3). Amounts must equal the recorded obligation — the
+                // on-chain half of "policy in ZK" (§2.4).
+                if(op == 0x4){
+                    require(hasReq, "settle needs request");
+                    address payoutCoin = address(bytes20(actions[i:i + 20]));
+                    i += 20;
+                    uint128 refund_ = uint128(bytes16(actions[i:i + 16]));
+                    i += 16;
+                    uint128 reward_ = uint128(bytes16(actions[i:i + 16]));
+                    i += 16;
+                    Obligation storage ob = obligations[reqId];
+                    require(ob.status == 0, "not open");
+                    require(ob.policy.coin == payoutCoin && ob.policy.refund == refund_ && ob.policy.reward == reward_, "settle mismatch");
+                    ob.status = 1;
+                    uint256 payout = uint256(refund_) + reward_;
+                    reservedPayout[payoutCoin] -= payout;
+                    reservedNative -= ob.policy.advance;
+                    openPerCellNative[ob.cell] -= ob.policy.advance;
+                    require(IERC20(payoutCoin).transfer(address(ob.cell), payout));
+                    emit FundsSettled(reqId, payoutCoin, payout);
                     continue;
                 }
                 revert("unknown sub-op");
@@ -268,6 +304,29 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
            
             revert("unknown op");
         }
+    }
+    /// @notice Permissionless sweep of an expired funding obligation (plan §4.3):
+    /// recovers the unspent advance (capped at the advance; shortfall absorbed) via a
+    /// compelled native transfer, and releases the reservations. First-wins with the
+    /// Settle sub-op on the status flag.
+    function sweepExpired(bytes32 id) external{
+        Obligation storage ob = obligations[id];
+        require(ob.status == 0, "not open");
+        require(block.timestamp >= ob.requestedAt + ob.policy.expirySeconds, "not expired");
+        ob.status = 2;
+        reservedPayout[ob.policy.coin] -= uint256(ob.policy.refund) + ob.policy.reward;
+        reservedNative -= ob.policy.advance;
+        openPerCellNative[ob.cell] -= ob.policy.advance;
+        uint256 recovered;
+        if(ob.policy.advance > 0){
+            uint256 bal = address(ob.cell).balance;
+            uint256 amt = bal < ob.policy.advance ? bal : ob.policy.advance;
+            if(amt > 0){
+                ob.cell.compelledTransferNative(address(this), amt);
+                recovered = amt;
+            }
+        }
+        emit FundsSwept(id, recovered);
     }
     function applyActionsZK(bytes calldata actions, address coinOwner, bytes calldata proof) external{
         verifier.verify(proof,imageId,sha256(abi.encodePacked(actions)));

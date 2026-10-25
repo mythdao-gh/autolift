@@ -28,6 +28,13 @@ contract Cell is Account, ERC7821, IERC1271, Initializable{
         require(msg.sender == address(owner));
         require(coin.transfer(address(owner), n));
     }
+    /// @notice Native-currency counterpart of compelledTransfer — the sweep path
+    /// (Store.sweepExpired) recovers unspent advances through it.
+    function compelledTransferNative(address to, uint256 n) external{
+        require(msg.sender == address(owner));
+        (bool ok,) = to.call{value: n}("");
+        require(ok);
+    }
     function requestFunds(bytes calldata fundsData) external{
         require(msg.sender == address(this));
         owner.requestFunds(this,fundsData);

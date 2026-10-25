@@ -169,7 +169,16 @@ pub const TEMPLATE_LITECOIN_BLOCK_HASH: u16 = 0;
 pub const TEMPLATE_BITCOIN_BLOCK_HASH: u16 = 1;
 
 pub fn render_statement_template(template_id: u16, block_hash: &[u8; 32]) -> String {
-    let hex = hex::encode(block_hash);
+    // OZ Strings.toHexString(uint256) semantics: minimal-length (leading zero BYTES
+    // dropped, first nonzero byte keeps both nibbles; all-zero renders "00"). Byte
+    // identity with proposeExterns' on-chain rendering is load-bearing — a leading-zero
+    // block hash must land on the same statement string. (The legacy guest's plain
+    // hex::encode pads to 64 and disagrees on ~1/256 of blocks; T-8.6 routes it here.)
+    let first = block_hash.iter().position(|b| *b != 0);
+    let hex = match first {
+        Some(i) => hex::encode(&block_hash[i..]),
+        None => "00".to_string(),
+    };
     match template_id {
         TEMPLATE_LITECOIN_BLOCK_HASH => {
             format!("The following is a valid Litecoin block hash:0x{hex}")

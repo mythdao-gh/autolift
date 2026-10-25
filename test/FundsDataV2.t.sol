@@ -2,6 +2,7 @@
 pragma solidity ^0.8.13;
 
 import {Test} from "forge-std/Test.sol";
+import {Strings} from "openzeppelin-contracts/contracts/utils/Strings.sol";
 import {FundsDataV2} from "../src/FundsDataV2.sol";
 
 /// Golden-vector gate for the v2 funding-statement envelope (T-8.1): the Solidity
@@ -47,13 +48,16 @@ contract FundsDataV2Test is Test {
 
     function test_templates() public {
         string memory json = vm.readFile(VECTORS);
-        for (uint256 i = 0; i < 2; i++) {
+        // 5 template vectors incl. leading-zero hashes (OZ minimal-length rendering).
+        for (uint256 i = 0; i < 5; i++) {
             string memory base = string.concat(".templates[", vm.toString(i), "]");
             bytes32 blockHash = vm.parseJsonBytes32(json, string.concat(base, ".blockHash"));
+            uint256 id = vm.parseJsonUint(json, string.concat(base, ".id"));
             string memory want = vm.parseJsonString(json, string.concat(base, ".statement"));
-            string memory coin = i == 0 ? "Litecoin" : "Bitcoin";
+            string memory coin = id == 0 ? "Litecoin" : "Bitcoin";
+            // Canonical on-chain rendering (what proposeExterns produces).
             string memory got = string.concat(
-                "The following is a valid ", coin, " block hash:", vm.toString(blockHash)
+                "The following is a valid ", coin, " block hash:", Strings.toHexString(uint256(blockHash))
             );
             assertEq(got, want, coin);
         }
