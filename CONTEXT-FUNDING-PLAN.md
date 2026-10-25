@@ -1,9 +1,10 @@
 # Context-Funded Transactions — P7 Plan
 
-**Status:** DRAFT v3 — owner review round 2 incorporated (contract signatures system-wide;
-signature/passkey minting as a generic wallitify API; funding policy entirely in ZK +
-on-chain). Round 1 decisions (OQ-1/2/3/5/10) retained. Not yet integrated into
-`MASTER-PLAN.md` (becomes phase **P7**, tasks **T-8.1…T-8.12** on final approval).
+**Status:** DRAFT v4 — owner review round 3 incorporated (optimistic registry covers only
+non-programmable facts; text claims are in-ZK viewpoint attestation, never optimistic
+statements; the funding policy has no optimistic statement). Rounds 1–2 decisions retained.
+Not yet integrated into `MASTER-PLAN.md` (becomes phase **P7**, tasks **T-8.1…T-8.12** on
+final approval).
 
 **Resolves the deferred scope of** `MASTER-PLAN.md` T-4.7 ("a rewards-facing UX (funding
 flows, OOV3 assertion lifecycle) is a separate future plan") and §9's rewards-wallet
@@ -42,6 +43,11 @@ statements as journal requirements** — a `VerifyStmt(stmtHash)` commit that
    on-chain caps + dual-ledger solvency enforce the rest. **The only non-cryptographic
    components are optimistic external checks (OOV3) and attestation signatures (RA).**
    No server, no off-chain decision-maker, touches policy (§2.4).
+
+Round 3 further narrows the optimistic surface: the statement registry contains **only
+genuinely non-programmable facts** — text claims attest the user's (possibly private)
+viewpoint inside the proof rather than becoming disputable statements, and the funding
+policy never becomes an optimistic statement at all (§3.4.2).
 
 Standing latent defects (fixed first, §7.1): the guest crate **does not build**
 (`ra.bin` is included but absent), and `Store.requestCounter` has no getter so clients
@@ -238,7 +244,7 @@ Each claim declares its resolution strategy (§2.3):
 | Kind | Strategy | Body | Guest evaluation |
 |---|---|---|---|
 | `0x00` — litecoin-block *(legacy, kept)* | content in-ZK + **optimistic-bound stmt** | target ‖ block ‖ merkle path | as today |
-| `0x01` — **text-content** *(new)* | **in-ZK** | origin ‖ contentDigest ‖ checks | digest equality + origin ⊆ rpId registrable domain + checks |
+| `0x01` — **text-content** *(new)* | **in-ZK** | origin ‖ contentDigest ‖ checks | digest equality + origin ⊆ rpId registrable domain + checks — **viewpoint attestation**: binds the web scaffolding around the user's (possibly private) seen content; never an optimistic statement (§3.4.2) |
 | `0x02` — registry-fact (existing OOV3 statement) | **optimistic-bound stmt** | stmtHash | commits `VerifyStmt(stmtHash)` |
 | `0x03` — RA-attested fact *(opt-in)* | attestation signature | subject ‖ payloadDigest ‖ sig | commits `Op::CheckSig{addr: RA, …}` — **RA may be an EOA or a 1271 contract** (§3.6) |
 | `0x04` — **extern-statement** *(new)* | **optimistic-bound stmt** | templateId ‖ params | renders canonical claimText via the template registry → commits `VerifyStmt(keccak256(claimText))` |
@@ -268,28 +274,36 @@ flow ends in `applyActionsZK`; what differs per predicate is *who* vouches for i
 Versioned registry shared by guest + TS (golden-vector-tested); byte-identity between
 propose-side and guest-side rendering is what makes `keccak256(stmt)` the shared key —
 the registry is a **governed artifact** (new template ⇒ new guest imageId + encoder
-release):
+release). The registry contains **only genuinely non-programmable facts** — things a zkVM
+cannot verify and a contract cannot check:
 
 ```
 template 0: litecoin-block-hash  → "The following is a valid Litecoin block hash:0x<hex>"   (legacy byte-compat)
 template 1: bitcoin-block-hash   → "The following is a valid Bitcoin block hash:0x<hex>"    (example next entry)
-template 2: text-claim           → "Autolift v2: text content of <origin> (sha256 0x<digest>) satisfies committed checks 0x<checksDigest>"
-template 3: funding-policy       → canonical disputer-facing sentence (draft below)
 ```
 
-Draft funding-policy claimText (the disputer-facing contract — OQ-3 resolved wording):
+**What deliberately gets no template:**
 
-> `Autolift v2 funding: cell 0x<cell> on chain <id> was context-attested at origin
-> <rpId> (passkey assertion digest 0x<a>) for request 0x<id> under policy 0x<policyId>;
-> policy: advance <X> wei, coin 0x<coin>, refund <R>, reward <W>, expiry <unix>.
-> Statement digest 0x<digest>. Dispute if any predicate fails: the WebAuthn assertion,
-> the text checks, or the binding of both to the request id. Ancillary data holds the
-> full v2 envelope.`
+- **The funding policy** (draft template 3 dropped). Policy is entirely ZK + on-chain
+  (§2.4): the guest computes the amounts and the Store enforces obligation equality,
+  caps, and solvency. There is nothing for a disputer to judge — an optimistic "this
+  policy was followed" statement would only add a subjective surface nobody can
+  adjudicate by hand.
+- **Text claims** (draft template 2 dropped). Text **correlates with the user's actual
+  viewpoint** — the web scaffolding around what they saw and consented to. The viewpoint
+  itself may be private (the ZK proof keeps only the digest on-chain), while the
+  scaffolding around it is attested: the passkey ceremony binds origin + session, and
+  the in-ZK text checks (kind `0x01`) bind content — no oracle question involved.
+  Making text an optimistic statement would be load-bearing in exactly the wrong place:
+  page text cannot capture effects (say, *a refunded swap to a designated address* —
+  that is a chain fact, proven by the ZK proof and verified on-chain, not a string a
+  disputer can adjudicate). So text informs the in-proof policy engine; it never gates
+  effects through the oracle.
 
-**Granularity note**: most funding statements need *no* optimistic statement (passkey +
-text are in-ZK). Optimistic-bound statements are for genuinely hard predicates — the
-Litecoin/Bitcoin class — where economic resolution is the decentralized way to vouch for
-a fact a zkVM can't prove.
+**Granularity note**: most funding statements need *no* optimistic statement at all
+(passkey + text are in-ZK; policy is ZK + on-chain). Optimistic-bound statements exist
+for the Litecoin/Bitcoin class — economic resolution as the decentralized way to vouch
+for a fact a zkVM can't prove.
 
 #### 3.4.3 Ordering guard: never burn a proof on a disputed statement
 
@@ -627,6 +641,7 @@ pole), extension last (T-8.8–8.10) on the proven harness.
 | **OQ-1** — Reward source | **ERC20 coins held by the Store**; per-coin solvency against `balanceOf(store)`. |
 | **OQ-2** — Refund target | **The Cell.** The user *is* the Cell; self-funded gas is first-class; advances optional. |
 | **OQ-3** — Optimistic checks | **In-proof journal requirements** (generalized `VerifyStmt` + template registry); never a proof-less lane. Steel migration path kept open. |
+| **OQ-18** — Text/policy optimistic templates | **Dropped.** The registry covers only non-programmable facts (LTC/BTC class); text is in-ZK viewpoint attestation (private viewpoint, attested scaffolding); policy has no optimistic statement (ZK + on-chain only). |
 | **OQ-5** — Sweep surface | **Cap-only sweep**, documented. |
 | **OQ-10** — Caps defaults | **0.05 ETH / 0.2 ETH** native caps (devnet); coin payout cap per deployment. |
 | **OQ-14** — Contract signatures | **System-wide posture**: existing payload already ERC-1271-ready (SignatureChecker); audit+tests now; Steel-proven 1271 in-guest later. |
