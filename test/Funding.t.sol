@@ -232,3 +232,13 @@ contract FundingTest is Test {
         store.setFundingCaps(1, 1, 1);
     }
 }
+
+/// Regression gate: the real path — the Cell calls itself (proxy → impl → owner).
+/// (The mock bundler in the extension e2e executes inner calls this way.)
+contract FundingSelfCallTest is FundingTest {
+    function test_v2_request_via_cell_self_call() public {
+        vm.prank(address(cell));
+        cell.requestFunds(fundsDataBasic);
+        assertEq(address(cell).balance, 0.005 ether, "advance landed via self-call");
+    }
+}
