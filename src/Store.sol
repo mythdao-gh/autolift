@@ -163,6 +163,10 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
         requests[id].fundsData = fundsData;
         emit FundsRequested(cell,fundsData,ctr);
     }
+    /// @notice Propose optimistic statements (op 0x0: legacy Litecoin block hash —
+    /// rendered on-chain for byte-compat; op 0x1: raw statement bytes, rendered by the
+    /// template registry in the guest/encoders — the Store is template-agnostic and
+    /// truth is UMA's dispute game, plan §3.4). Bond pulled from coinOwner.
     function proposeExterns(bytes calldata externs, address coinOwner) external{
         uint256 i = 0;
         while(i < externs.length){
@@ -173,6 +177,11 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
                 bytes32 hash = bytes32(externs[i:i+32]);
                 i += 32;
                 stmt = abi.encodePacked("The following is a valid Litecoin block hash:",Strings.toHexString(uint256(hash)));
+            }else if(op == 0x1){
+                uint256 len = uint256(uint32(bytes4(externs[i:i+4])));
+                i += 4;
+                stmt = externs[i:i+len];
+                i += len;
             }else{
                 revert("unknown op");
             }

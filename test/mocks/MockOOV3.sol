@@ -10,6 +10,7 @@ import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 contract MockOOV3 {
     IERC20 public currency;
     uint256 public bond;
+    uint64 public liveness = 1 hours;
     uint256 public nextId = 1;
     bool public nextResult = true;
 
@@ -24,11 +25,21 @@ contract MockOOV3 {
         nextResult = r;
     }
 
+    function setLiveness(uint64 l) external {
+        liveness = l;
+    }
+
+    /// DVM stand-in: a disputed assertion resolves to nextResult at settle time.
+    function disputeAssertion(bytes32 id) external {
+        assertions[id].disputer = msg.sender;
+    }
+
     function assertTruthWithDefaults(bytes calldata, address) external returns (bytes32) {
         bytes32 id = bytes32(nextId++);
         OptimisticOracleV3Interface.Assertion storage x = assertions[id];
         x.currency = currency;
         x.bond = bond;
+        x.assertionTime = uint64(block.timestamp);
         return id;
     }
 
@@ -38,9 +49,12 @@ contract MockOOV3 {
 
     function settleAndGetAssertionResult(bytes32 id) external returns (bool) {
         require(!assertions[id].settled, "Assertion already settled");
+        require(assertions[id].assertionTime != 0, "invalid assertion");
+        require(block.timestamp >= assertions[id].assertionTime + liveness, "liveness pending");
         assertions[id].settled = true;
-        assertions[id].settlementResolution = nextResult;
-        return nextResult;
+        bool result = assertions[id].disputer == address(0) ? true : nextResult;
+        assertions[id].settlementResolution = result;
+        return result;
     }
 
     function getAssertionResult(bytes32 id) external view returns (bool) {

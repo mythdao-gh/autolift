@@ -34,6 +34,7 @@ contract SettlementTest is Test {
         coin = MockERC20(COIN);
         vm.etch(COIN, address(new MockERC20()).code);
         oov3 = new MockOOV3(IERC20(COIN), 320); // bond 320 ⇒ fee = bond>>5 = 10
+        oov3.setLiveness(0); // immediate settlement; lifecycle liveness lives in Externs.t.sol
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
         vm.startPrank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(address(oov3)));
@@ -181,7 +182,9 @@ contract SettlementTest is Test {
 
     function test_verifystmt_disputed_false_reverts() public {
         bytes32 stmtHash = proposeLitecoinStmt(bytes32(uint256(0xbeef)));
-        oov3.setNextResult(false);
+        bytes32 assertionId = bytes32(oov3.nextId() - 1);
+        oov3.disputeAssertion(assertionId);
+        oov3.setNextResult(false); // DVM stand-in: the dispute resolves false
         vm.expectRevert();
         store.applyActionsZK(verifyStmtActions(stmtHash), coinOwner, "seal");
     }
