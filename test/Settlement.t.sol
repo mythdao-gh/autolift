@@ -8,6 +8,7 @@ import {Cell} from "../src/Cell.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockOOV3} from "./mocks/MockOOV3.sol";
+import {FundingCore} from "../src/FundingCore.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {Strings} from "openzeppelin-contracts/contracts/utils/Strings.sol";
@@ -38,6 +39,7 @@ contract SettlementTest is Test {
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
         vm.startPrank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(address(oov3)));
+        store.setFundingCore(new FundingCore(address(store)));
         store.setFundingCaps(0.05 ether, 0.2 ether, 10_000);
         store.registerPolicy(policyIdAb, bytes32(uint256(2)));
         vm.stopPrank();
@@ -69,7 +71,7 @@ contract SettlementTest is Test {
         store.applyActionsZK(settleActions(id), coinOwner, "seal");
         assertEq(coin.balanceOf(address(cell)), 1500, "cell paid refund+reward");
         assertEq(coin.balanceOf(address(store)), storeBefore - 1500, "store paid out");
-        Store.Obligation memory ob = store.obligationOf(id);
+        FundingCore.Obligation memory ob = store.obligationOf(id);
         assertEq(ob.status, 1, "settled");
         assertEq(store.reservedNative(), 0, "native released");
         assertEq(store.reservedPayout(COIN), 0, "payout released");

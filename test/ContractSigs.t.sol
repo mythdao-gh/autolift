@@ -10,6 +10,7 @@ import {MockERC20} from "./mocks/MockERC20.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+import {FundingCore} from "../src/FundingCore.sol";
 
 /// T-8.5 gate: contract signatures across the system (plan §3.6). Every
 /// signature-consuming path must be ERC-1271-ready; authority roles must work when the
@@ -85,6 +86,7 @@ contract ContractSigsTest is Test {
     function test_store_owner_can_be_a_contract() public {
         ContractAdmin admin = new ContractAdmin();
         Store governed = Store(payable(address(new StoreProxy(address(new Store()), address(admin)))));
+        admin.setCore(governed, new FundingCore(address(governed)));
         admin.setCaps(governed, 1 ether, 2 ether, 3);
         assertEq(governed.maxPerRequestNative(), 1 ether, "contract admin set caps");
         assertEq(governed.maxPayoutPerRequest(), 3);
@@ -112,5 +114,9 @@ contract ContractCoinOwner {
 contract ContractAdmin {
     function setCaps(Store store, uint128 a, uint128 b, uint128 c) external {
         store.setFundingCaps(a, b, c);
+    }
+
+    function setCore(Store store, FundingCore core) external {
+        store.setFundingCore(core);
     }
 }

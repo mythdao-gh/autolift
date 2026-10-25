@@ -12,6 +12,7 @@ risc0-binfmt = "3"
 serde = { version = "1.0.229", features = ["derive"] }
 statement-v2 = { path = "../statement-v2" }
 hex = "0.4.3"
+serde_json = "1"
 
 [build-dependencies]
 risc0-build = "3"

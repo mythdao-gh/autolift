@@ -315,6 +315,7 @@ dependencies = [
  "risc0-build",
  "risc0-zkvm",
  "serde",
+ "serde_json",
  "slh-dsa",
  "statement-v2",
 ]

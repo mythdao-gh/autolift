@@ -6,6 +6,7 @@ import {Store} from "../src/Store.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 import {Cell} from "../src/Cell.sol";
 import {FundsDataV2} from "../src/FundsDataV2.sol";
+import {FundingCore} from "../src/FundingCore.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
@@ -36,8 +37,10 @@ contract FundingTest is Test {
         vm.etch(COIN, address(coin).code);
         coin = MockERC20(COIN);
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
-        vm.prank(owner);
+        vm.startPrank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
+        store.setFundingCore(new FundingCore(address(store)));
+        vm.stopPrank();
 
         string memory json = vm.readFile(VECTORS);
         fundsDataBasic = vm.parseJsonBytes(json, ".cases[0].fundsData");
@@ -71,7 +74,7 @@ contract FundingTest is Test {
         request(fundsDataBasic);
 
         assertEq(address(cell).balance, cellBefore + 0.005 ether, "advance paid");
-        Store.Obligation memory ob = store.obligationOf(id);
+        FundingCore.Obligation memory ob = store.obligationOf(id);
         assertEq(address(payable(address(ob.cell))), address(cell), "obligation cell");
         assertEq(ob.policy.advance, 0.005 ether, "obligation advance");
         assertEq(ob.policy.coin, address(coin), "obligation coin");
@@ -87,8 +90,10 @@ contract FundingTest is Test {
 
     function test_policy_id_must_be_registered() public {
         Store fresh = Store(payable(address(new StoreProxy(address(new Store()), owner))));
-        vm.prank(owner);
+        vm.startPrank(owner);
         fresh.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
+        fresh.setFundingCore(new FundingCore(address(fresh)));
+        vm.stopPrank();
         vm.prank(owner);
         fresh.setFundingCaps(1 ether, 10 ether, 10_000);
         coin.mint(address(fresh), 1_000_000);
@@ -136,8 +141,10 @@ contract FundingTest is Test {
 
     function test_native_solvency_enforced() public {
         Store poor = Store(payable(address(new StoreProxy(address(new Store()), owner))));
-        vm.prank(owner);
+        vm.startPrank(owner);
         poor.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
+        poor.setFundingCore(new FundingCore(address(poor)));
+        vm.stopPrank();
         vm.prank(owner);
         poor.setFundingCaps(1 ether, 10 ether, 10_000);
         vm.prank(owner);
@@ -152,8 +159,10 @@ contract FundingTest is Test {
 
     function test_payout_solvency_enforced() public {
         Store poor = Store(payable(address(new StoreProxy(address(new Store()), owner))));
-        vm.prank(owner);
+        vm.startPrank(owner);
         poor.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
+        poor.setFundingCore(new FundingCore(address(poor)));
+        vm.stopPrank();
         vm.prank(owner);
         poor.setFundingCaps(1 ether, 10 ether, 10_000);
         vm.prank(owner);

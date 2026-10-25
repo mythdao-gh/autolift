@@ -11,6 +11,7 @@ import {ERC1967Utils} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC19
 import {Cell} from "./Cell.sol";
 import {CellProxy} from "./CellProxy.sol";
 import {FundsDataV2} from "./FundsDataV2.sol";
+import {FundingCore} from "./FundingCore.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 
@@ -37,24 +38,8 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     mapping(bytes32 => Id) stmtsToIds;
     event FundsRequested(Cell cell,bytes fundsData,uint64 ctr);
 
-    // ---- Context funding (P7; CONTEXT-FUNDING-PLAN.md §4.1). Appended storage: the
-    // Store is upgradeable behind StoreProxy, so new fields go at the end. ----
-    struct Obligation{
-        Cell cell;
-        FundsDataV2.Policy policy;
-        uint64 requestedAt;
-        uint8 status; // 0=Open 1=Settled 2=Swept
-    }
-    mapping(bytes32 => Obligation) obligations;
-    uint256 public reservedNative;
-    mapping(address => uint256) public reservedPayout;
-    /// @notice Policy registry: policyId -> guest imageId (the guest program IS the
-    /// policy engine, plan §2.4). policyId 0x0 means the default imageId.
-    mapping(bytes32 => bytes32) policyImages;
-    uint128 public maxPerRequestNative;
-    uint128 public maxPerCellOpenNative;
-    uint128 public maxPayoutPerRequest;
-    mapping(Cell => uint256) public openPerCellNative;
+    // ---- Context funding (P7) — the ledger lives in FundingCore (the Store + core
+    // both stay under EIP-170's 24 KiB that way; the core is created in _initialize). ----
 
     event FundsAdvanced(bytes32 indexed id, Cell indexed cell, uint256 advance, address coin, uint256 refund, uint256 reward, uint64 expiry);
     event FundsSettled(bytes32 indexed id, address coin, uint256 paidOut);
@@ -66,9 +51,17 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
 
     Cell prototypeCell;
     event ConfigSet(IRiscZeroVerifier verifier, bytes32 imageId, OptimisticOracleV3Interface oov3);
+    /// @notice The context-funding ledger (deployed separately — `new` here would
+    /// embed its creation code in the Store, blowing the 24 KiB limit; the Cell
+    /// prototype is embedded because the Store is the beacon).
+    FundingCore public fundingCore;
     function _initialize(address owner) external initializer{
         __Ownable_init(owner);
         prototypeCell = new Cell();
+    }
+    function setFundingCore(FundingCore core) external onlyOwner{
+        require(address(core.store()) == address(this), "core must point at this Store");
+        fundingCore = core;
     }
     /// @dev Per-chain deployment configuration (RiscZero verifier, guest image id, UMA OOv3).
     /// Mainnet defaults live in script/Deploy.s.sol; other chains are configured as their
@@ -85,27 +78,30 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     /// @notice The Store holds native ETH for gas-float advances and ERC20 coins for
     /// refund/reward payouts; anyone may seed it (funding source, plan §2.1).
     receive() external payable{}
-    function setFundingCaps(uint128 maxPerRequestNative_, uint128 maxPerCellOpenNative_, uint128 maxPayoutPerRequest_) external onlyOwner{
-        maxPerRequestNative = maxPerRequestNative_;
-        maxPerCellOpenNative = maxPerCellOpenNative_;
-        maxPayoutPerRequest = maxPayoutPerRequest_;
-        emit FundsCapsSet(maxPerRequestNative_, maxPerCellOpenNative_, maxPayoutPerRequest_);
+    function setFundingCaps(uint128 a, uint128 b, uint128 c) external onlyOwner{
+        fundingCore.setFundingCaps(a, b, c);
+        emit FundsCapsSet(a, b, c);
     }
     function registerPolicy(bytes32 policyId, bytes32 imageId_) external onlyOwner{
-        require(policyId != bytes32(0));
-        policyImages[policyId] = imageId_;
+        fundingCore.registerPolicy(policyId, imageId_);
         emit PolicyRegistered(policyId, imageId_);
     }
     function revokePolicy(bytes32 policyId) external onlyOwner{
-        delete policyImages[policyId];
+        fundingCore.revokePolicy(policyId);
         emit PolicyRevoked(policyId);
     }
     function policyImage(bytes32 policyId) external view returns(bytes32){
-        return policyImages[policyId];
+        return fundingCore.policyImages(policyId);
     }
-    function obligationOf(bytes32 id) external view returns(Obligation memory){
-        return obligations[id];
+    function obligationOf(bytes32 id) external view returns(FundingCore.Obligation memory){
+        return fundingCore.obligationOf(id);
     }
+    function reservedNative() external view returns(uint256){ return fundingCore.reservedNative(); }
+    function reservedPayout(address coin) external view returns(uint256){ return fundingCore.reservedPayout(coin); }
+    function openPerCellNative(Cell cell) external view returns(uint256){ return fundingCore.openPerCellNative(cell); }
+    function maxPerRequestNative() external view returns(uint128){ return fundingCore.maxPerRequestNative(); }
+    function maxPerCellOpenNative() external view returns(uint128){ return fundingCore.maxPerCellOpenNative(); }
+    function maxPayoutPerRequest() external view returns(uint128){ return fundingCore.maxPayoutPerRequest(); }
     function implementation() external view returns (address){
         return address(prototypeCell);
     }
@@ -132,22 +128,16 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
         requestCounter++;
         if(FundsDataV2.isV2(fundsData)){
             FundsDataV2.Policy memory p = FundsDataV2.parsePolicy(fundsData);
-            require(p.policyId == bytes32(0) || policyImages[p.policyId] != bytes32(0), "unknown policy");
-            require(p.advance <= maxPerRequestNative, "advance cap");
-            require(uint256(p.refund) + p.reward <= maxPayoutPerRequest, "payout cap");
-            require(openPerCellNative[cell] + p.advance <= maxPerCellOpenNative, "cell cap");
-            // Solvency: worst-case reservation, checked against what the Store holds
-            // (plan §2.2). Native for advances; the coin for refund+reward.
-            require(reservedNative + p.advance <= address(this).balance, "insolvent: native");
-            require(reservedPayout[p.coin] + p.refund + p.reward <= IERC20(p.coin).balanceOf(address(this)), "insolvent: payout");
             // v2 ids are nonce-derived so clients can pre-compute the passkey
             // challenge (plan §3.2); reuse reverts.
             id = keccak256(abi.encodePacked(address(cell),p.nonce,fundsData));
             require(address(requests[id].cell) == address(0), "request id reuse");
-            obligations[id] = Obligation({cell: cell, policy: p, requestedAt: uint64(block.timestamp), status: 0});
-            reservedNative += p.advance;
-            reservedPayout[p.coin] += uint256(p.refund) + p.reward;
-            openPerCellNative[cell] += p.advance;
+            // Caps + dual-ledger solvency + the obligation ledger live in the core
+            // (plan §2.2/§4.2); the Store holds the funds and does the advance.
+            require(address(fundingCore) != address(0), "funding not configured");
+            fundingCore.requestFunding(
+                cell, p, id, address(this).balance, IERC20(p.coin).balanceOf(address(this))
+            );
             requests[id].cell = cell;
             requests[id].fundsData = fundsData;
             emit FundsRequested(cell,fundsData,ctr);
@@ -285,15 +275,8 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
                     i += 16;
                     uint128 reward_ = uint128(bytes16(actions[i:i + 16]));
                     i += 16;
-                    Obligation storage ob = obligations[reqId];
-                    require(ob.status == 0, "not open");
-                    require(ob.policy.coin == payoutCoin && ob.policy.refund == refund_ && ob.policy.reward == reward_, "settle mismatch");
-                    ob.status = 1;
-                    uint256 payout = uint256(refund_) + reward_;
-                    reservedPayout[payoutCoin] -= payout;
-                    reservedNative -= ob.policy.advance;
-                    openPerCellNative[ob.cell] -= ob.policy.advance;
-                    require(IERC20(payoutCoin).transfer(address(ob.cell), payout));
+                    (Cell target, uint256 payout) = fundingCore.settle(reqId, payoutCoin, refund_, reward_);
+                    require(IERC20(payoutCoin).transfer(address(target), payout));
                     emit FundsSettled(reqId, payoutCoin, payout);
                     continue;
                 }
@@ -319,19 +302,13 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     /// compelled native transfer, and releases the reservations. First-wins with the
     /// Settle sub-op on the status flag.
     function sweepExpired(bytes32 id) external{
-        Obligation storage ob = obligations[id];
-        require(ob.status == 0, "not open");
-        require(block.timestamp >= ob.requestedAt + ob.policy.expirySeconds, "not expired");
-        ob.status = 2;
-        reservedPayout[ob.policy.coin] -= uint256(ob.policy.refund) + ob.policy.reward;
-        reservedNative -= ob.policy.advance;
-        openPerCellNative[ob.cell] -= ob.policy.advance;
+        (Cell target, uint256 advance) = fundingCore.sweep(id);
         uint256 recovered;
-        if(ob.policy.advance > 0){
-            uint256 bal = address(ob.cell).balance;
-            uint256 amt = bal < ob.policy.advance ? bal : ob.policy.advance;
+        if(advance > 0){
+            uint256 bal = address(target).balance;
+            uint256 amt = bal < advance ? bal : advance;
             if(amt > 0){
-                ob.cell.compelledTransferNative(address(this), amt);
+                target.compelledTransferNative(address(this), amt);
                 recovered = amt;
             }
         }
@@ -344,7 +321,7 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     /// @notice Policy-aware overload: the proof is verified against the policy's
     /// registered guest image (plan §2.4 — the guest program is the policy engine).
     function applyActionsZK(bytes32 policyId, bytes calldata actions, address coinOwner, bytes calldata proof) external{
-        bytes32 img = policyId == bytes32(0) ? imageId : policyImages[policyId];
+        bytes32 img = policyId == bytes32(0) ? imageId : fundingCore.policyImages(policyId);
         require(img != bytes32(0), "unknown policy");
         verifier.verify(proof,img,sha256(abi.encodePacked(actions)));
         applyActions(actions,coinOwner);

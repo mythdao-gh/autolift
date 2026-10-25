@@ -47,10 +47,93 @@ fn read_input(path: &str) -> Vec<InputOp> {
     risc0_zkvm::serde::from_slice(&bytes).expect("input is not a serialized Vec<InputOp>")
 }
 
+fn unhex(s: &str) -> Vec<u8> {
+    hex::decode(s.strip_prefix("0x").unwrap_or(s)).expect("bad hex")
+}
+
+/// `encode <input.json> <output.bin>`: hex-JSON → the guest's input bytes. The JSON is
+/// a list of op objects (field names match statement_v2::io), e.g.
+/// {"op":"respondV2","user":"0x…","funds_data":"0x…","claim_contents":["0x…"],
+///  "cred":{"id":"0x…","user_id":"0x…","pubkey_x":"0x…","pubkey_y":"0x…"},
+///  "cred_sig":"0x…","response":{"client_data_json":"0x…","authenticator_data":"0x…",
+///  "signature":"0x…","user_handle":"0x…"|null,"credential_id":"0x…"}}
+/// or {"op":"sigHash","user":"0x…","data":"0x…","pubkey_sig":"0x…"}.
+fn encode_input(input: &str, output: &str) {
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(input).expect("input unreadable"))
+            .expect("bad input json");
+    let arr = json.as_array().expect("input json must be a list of ops");
+    let mut ops = Vec::new();
+    for item in arr {
+        let op = match item["op"].as_str().expect("op field") {
+            "sigHash" => InputOp::SigHash {
+                user: unhex(item["user"].as_str().unwrap()).try_into().unwrap(),
+                data: unhex(item["data"].as_str().unwrap()),
+                pubkey_sig: unhex(item["pubkey_sig"].as_str().unwrap()),
+            },
+            "respond" => InputOp::Respond {
+                user: unhex(item["user"].as_str().unwrap()).try_into().unwrap(),
+                ctr: item["ctr"].as_u64().unwrap(),
+                funds_data: unhex(item["funds_data"].as_str().unwrap()),
+                claim_data: unhex(item["claim_data"].as_str().unwrap()),
+                cred: cred_from(&item["cred"]),
+                cred_sig: unhex(item["cred_sig"].as_str().unwrap()),
+                response: response_from(&item["response"]),
+            },
+            "respondV2" => InputOp::RespondV2 {
+                user: unhex(item["user"].as_str().unwrap()).try_into().unwrap(),
+                funds_data: unhex(item["funds_data"].as_str().unwrap()),
+                claim_contents: item["claim_contents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| unhex(c.as_str().unwrap()))
+                    .collect(),
+                cred: cred_from(&item["cred"]),
+                cred_sig: unhex(item["cred_sig"].as_str().unwrap()),
+                response: response_from(&item["response"]),
+            },
+            other => panic!("unknown op {other}"),
+        };
+        ops.push(op);
+    }
+    let words = risc0_zkvm::serde::to_vec(&ops).expect("serialize failed");
+    let mut bytes = Vec::with_capacity(words.len() * 4);
+    for w in words {
+        bytes.extend(w.to_le_bytes());
+    }
+    std::fs::write(output, bytes).expect("output unwritable");
+    println!("wrote {} ops to {output}", ops.len());
+}
+
+fn cred_from(v: &serde_json::Value) -> statement_v2::io::PasskeyCredential {
+    statement_v2::io::PasskeyCredential {
+        id: unhex(v["id"].as_str().unwrap()),
+        user_id: unhex(v["user_id"].as_str().unwrap()),
+        pubkey_x: unhex(v["pubkey_x"].as_str().unwrap()).try_into().unwrap(),
+        pubkey_y: unhex(v["pubkey_y"].as_str().unwrap()).try_into().unwrap(),
+    }
+}
+
+fn response_from(v: &serde_json::Value) -> statement_v2::io::PasskeyAssertion {
+    statement_v2::io::PasskeyAssertion {
+        client_data_json: unhex(v["client_data_json"].as_str().unwrap()),
+        authenticator_data: unhex(v["authenticator_data"].as_str().unwrap()),
+        signature: unhex(v["signature"].as_str().unwrap()),
+        user_handle: v["user_handle"].as_str().map(unhex),
+        credential_id: unhex(v["credential_id"].as_str().unwrap()),
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("image-id") => println!("{}", image_id_hex()),
+        Some("encode") => {
+            let input = args.next().expect("encode needs an input json file");
+            let output = args.next().expect("encode needs an output file");
+            encode_input(&input, &output);
+        }
         Some("run") => {
             let input = args.next().expect("run needs an input file");
             let prove = args.any(|a| a == "--prove");

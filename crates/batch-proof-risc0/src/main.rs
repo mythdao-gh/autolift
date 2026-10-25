@@ -362,9 +362,12 @@ fn main() {
                 let challenge = statement_v2::passkey_challenge(&id, &parsed.rp_id);
                 webauthn::verify_authentication(&cred, &parsed.rp_id, &challenge, &response)
                     .expect("passkey verification failed");
-                // Claims
+                // Claims: evaluate text/RA inline; collect VerifyStmt commits so the
+                // Settle lands FIRST (the statement settle pulls its fee from the Cell —
+                // the Cell is only funded by the Settle; atomicity makes order safe).
                 let mut contents = claim_contents.into_iter();
                 let mut claims_valid = 0usize;
+                let mut stmt_commits: Vec<[u8; 32]> = Vec::new();
                 for claim in &parsed.claims {
                     match claim {
                         statement_v2::Claim::TextContent {
@@ -390,7 +393,7 @@ fn main() {
                         }
                         statement_v2::Claim::RegistryFact(stmt_hash) => {
                             if seen_stmts.insert(*stmt_hash) {
-                                request_user!(UserOp::VerifyStmt(*stmt_hash));
+                                stmt_commits.push(*stmt_hash);
                             }
                             claims_valid += 1;
                         }
@@ -416,7 +419,7 @@ fn main() {
                             );
                             let h = statement_v2::keccak256(&[stmt.as_bytes()]);
                             if seen_stmts.insert(h) {
-                                request_user!(UserOp::VerifyStmt(h));
+                                stmt_commits.push(h);
                             }
                             claims_valid += 1;
                         }
@@ -434,6 +437,9 @@ fn main() {
                     refund,
                     reward
                 });
+                for stmt_hash in stmt_commits {
+                    request_user!(UserOp::VerifyStmt(stmt_hash));
+                }
                 // User-declared effect ops (extension-built, id/funds-data-hash bound):
                 env::commit_slice(&parsed.ops);
             }
