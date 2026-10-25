@@ -1,0 +1,7 @@
+[package]
+name = "litecoin-lite"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+statement-v2 = { path = "../statement-v2" }

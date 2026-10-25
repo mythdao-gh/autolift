@@ -4,6 +4,7 @@
 //! deploy-kit/src/funds-data-v2.ts (TS) and src/FundsDataV2.sol (Solidity) is enforced
 //! by the golden vectors in test/.vectors/funds-data-v2.json (see `tests` below).
 
+use sha2::Sha256;
 use sha3::{Digest, Keccak256};
 
 pub const MAGIC: &[u8; 4] = b"ALT2";
@@ -161,6 +162,118 @@ pub fn encode(input: &FundsDataV2) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
+// Decode (the guest parses the envelope; the Store parses it in Solidity)
+// ---------------------------------------------------------------------------
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Reader { bytes: data, pos: 0 }
+    }
+    fn take(&mut self, n: usize) -> Result<&'a [u8], &'static str> {
+        if self.pos + n > self.bytes.len() {
+            return Err("fundsData v2: truncated");
+        }
+        let out = &self.bytes[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(out)
+    }
+    fn u8(&mut self) -> Result<u8, &'static str> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, &'static str> {
+        Ok(u16::from_be_bytes(self.take(2)?.try_into().unwrap()))
+    }
+    fn u32(&mut self) -> Result<u32, &'static str> {
+        Ok(u32::from_be_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn u64(&mut self) -> Result<u64, &'static str> {
+        Ok(u64::from_be_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    fn u128(&mut self) -> Result<u128, &'static str> {
+        Ok(u128::from_be_bytes(self.take(16)?.try_into().unwrap()))
+    }
+}
+
+pub fn is_v2(data: &[u8]) -> bool {
+    data.len() >= 4 && &data[0..4] == MAGIC
+}
+
+pub fn decode(data: &[u8]) -> Result<FundsDataV2, &'static str> {
+    if !is_v2(data) {
+        return Err("fundsData: not an ALT2 envelope");
+    }
+    let mut r = Reader::new(data);
+    r.take(4)?;
+    let rp_id_len = r.u16()? as usize;
+    let rp_id = String::from_utf8(r.take(rp_id_len)?.to_vec()).map_err(|_| "bad rpId utf8")?;
+    if r.u8()? != 0xff {
+        return Err("fundsData v2: missing separator");
+    }
+    let policy = Policy {
+        advance: r.u128()?,
+        coin: r.take(20)?.try_into().unwrap(),
+        refund: r.u128()?,
+        reward: r.u128()?,
+        expiry_seconds: r.u64()?,
+        policy_id: r.take(32)?.try_into().unwrap(),
+        nonce: r.u64()?,
+    };
+    let claims_count = r.u16()?;
+    let mut claims = Vec::new();
+    for _ in 0..claims_count {
+        let kind = r.u8()?;
+        let len = r.u32()? as usize;
+        let body = r.take(len)?;
+        let mut b = Reader::new(body);
+        let claim = match kind {
+            0x01 => {
+                let origin_len = b.u16()? as usize;
+                let origin = String::from_utf8(b.take(origin_len)?.to_vec()).map_err(|_| "bad origin utf8")?;
+                let content_digest: [u8; 32] = b.take(32)?.try_into().unwrap();
+                let check_count = b.u16()?;
+                let mut checks = Vec::new();
+                for _ in 0..check_count {
+                    let tag = b.u8()?;
+                    let clen = b.u32()? as usize;
+                    let cbody = b.take(clen)?;
+                    let check = match tag {
+                        0 => TextCheck::Equals {
+                            offset: u32::from_be_bytes(cbody[0..4].try_into().unwrap()),
+                            expected: cbody[4..].to_vec(),
+                        },
+                        1 => TextCheck::Contains(cbody.to_vec()),
+                        2 => TextCheck::Sha256Eq(cbody.try_into().map_err(|_| "bad digest")?),
+                        3 => TextCheck::MaxLen(u32::from_be_bytes(cbody.try_into().map_err(|_| "bad maxLen")?)),
+                        _ => return Err("unknown text check tag"),
+                    };
+                    checks.push(check);
+                }
+                Claim::TextContent { origin, content_digest, checks }
+            }
+            0x02 => Claim::RegistryFact(body.try_into().map_err(|_| "bad stmtHash")?),
+            0x03 => Claim::RaAttested {
+                subject: b.take(32)?.try_into().unwrap(),
+                payload_digest: b.take(32)?.try_into().unwrap(),
+                signature: b.take(b.bytes.len() - b.pos)?.to_vec(),
+            },
+            0x04 => {
+                let template_id = b.u16()?;
+                let params = b.take(b.bytes.len() - b.pos)?.to_vec();
+                Claim::ExternStatement { template_id, params }
+            }
+            _ => return Err("unknown claim kind"),
+        };
+        claims.push(claim);
+    }
+    let ops = r.take(r.bytes.len() - r.pos)?.to_vec();
+    Ok(FundsDataV2 { rp_id, policy, claims, ops })
+}
+// ---------------------------------------------------------------------------
 // Statement templates (optimistic statement registry — plan §3.4.2)
 // Only genuinely non-programmable facts get templates.
 // ---------------------------------------------------------------------------
@@ -202,6 +315,12 @@ pub fn keccak256(parts: &[&[u8]]) -> [u8; 32] {
     h.finalize().into()
 }
 
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize().into()
+}
+
 /// Guest-visible request id for v2 envelopes: keccak256(cell ‖ nonce be64 ‖ fundsData).
 pub fn funding_request_id(cell: &[u8; 20], nonce: u64, funds_data: &[u8]) -> [u8; 32] {
     keccak256(&[cell, &nonce.to_be_bytes(), funds_data])
@@ -210,6 +329,59 @@ pub fn funding_request_id(cell: &[u8; 20], nonce: u64, funds_data: &[u8]) -> [u8
 /// Passkey ceremony challenge: keccak256(id ‖ rpId as utf8).
 pub fn passkey_challenge(id: &[u8; 32], rp_id: &str) -> [u8; 32] {
     keccak256(&[id, rp_id.as_bytes()])
+}
+
+// ---------------------------------------------------------------------------
+// Claim evaluation (guest-side; pure functions, host-testable)
+// ---------------------------------------------------------------------------
+
+/// origin ⊆ rpId's registrable domain: host equal, or a subdomain. The passkey
+/// ceremony's rpId pins the origin class; the text claim's origin must live inside it.
+pub fn origin_matches_rp_id(origin: &str, rp_id: &str) -> bool {
+    let host = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .unwrap_or(origin)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    host == rp_id || host.ends_with(&format!(".{rp_id}"))
+}
+
+/// Evaluate the v1 text check set against content bytes.
+pub fn eval_text_checks(content: &[u8], checks: &[TextCheck]) -> bool {
+    checks.iter().all(|c| match c {
+        TextCheck::Equals { offset, expected } => {
+            let o = *offset as usize;
+            content.len() >= o + expected.len() && &content[o..o + expected.len()] == expected.as_slice()
+        }
+        TextCheck::Contains(needle) => {
+            !needle.is_empty()
+                && content
+                    .windows(needle.len())
+                    .any(|w| w == needle.as_slice())
+        }
+        TextCheck::Sha256Eq(digest) => {
+            let mut h = Sha256::new();
+            h.update(content);
+            let out: [u8; 32] = h.finalize().into();
+            &out == digest
+        }
+        TextCheck::MaxLen(n) => content.len() <= *n as usize,
+    })
+}
+
+/// Policy-zero (the default imageId's policy): the envelope's declared amounts are
+/// allowed iff at least one claim was fully proven (context present). Richer policies
+/// (e.g. payout = f(extern statement terms)) register as new policyIds (plan §2.4).
+pub fn policy_zero_amounts(claims_valid: usize, policy: &Policy) -> Option<(u128, u128)> {
+    if claims_valid == 0 {
+        return None;
+    }
+    Some((policy.refund, policy.reward))
 }
 
 // ---------------------------------------------------------------------------
@@ -350,5 +522,43 @@ mod tests {
             let got = render_statement_template(t.id, &unhex(&t.block_hash).try_into().unwrap());
             assert_eq!(got, t.statement, "template {}", t.id);
         }
+    }
+
+    #[test]
+    fn origin_matching() {
+        assert!(origin_matches_rp_id("https://example.com/x", "example.com"));
+        assert!(origin_matches_rp_id("example.com", "example.com"));
+        assert!(origin_matches_rp_id("https://shop.example.com/checkout", "example.com"));
+        assert!(!origin_matches_rp_id("https://example.com.evil.com", "example.com"));
+        assert!(!origin_matches_rp_id("https://other.com", "example.com"));
+    }
+
+    #[test]
+    fn text_checks_eval() {
+        let content = b"order 123 confirmed; total 42.00";
+        assert!(eval_text_checks(content, &[TextCheck::Contains(b"total".to_vec())]));
+        assert!(!eval_text_checks(content, &[TextCheck::Contains(b"missing".to_vec())]));
+        assert!(eval_text_checks(
+            content,
+            &[TextCheck::Equals { offset: 6, expected: b"123".to_vec() }]
+        ));
+        assert!(!eval_text_checks(
+            content,
+            &[TextCheck::Equals { offset: 6, expected: b"124".to_vec() }]
+        ));
+        assert!(eval_text_checks(content, &[TextCheck::MaxLen(64)]));
+        assert!(!eval_text_checks(content, &[TextCheck::MaxLen(4)]));
+        let mut h = Sha256::new();
+        h.update(content);
+        let digest: [u8; 32] = h.finalize().into();
+        assert!(eval_text_checks(content, &[TextCheck::Sha256Eq(digest)]));
+        assert!(policy_zero_amounts(1, &Policy {
+            advance: 1, coin: [0; 20], refund: 7, reward: 3, expiry_seconds: 0,
+            policy_id: [0; 32], nonce: 0,
+        }) == Some((7, 3)));
+        assert!(policy_zero_amounts(0, &Policy {
+            advance: 1, coin: [0; 20], refund: 7, reward: 3, expiry_seconds: 0,
+            policy_id: [0; 32], nonce: 0,
+        }).is_none());
     }
 }

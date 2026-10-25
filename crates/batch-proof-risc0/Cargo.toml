@@ -4,11 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-caden = { version = "0.9.0", features = ["serde"] }
-hex = "0.4.3"
 hex-literal = "1.1.0"
-litecoin = "0.32.8-rc.1"
-risc0-zkvm = {version="3.0.6",default-features = false}
+risc0-zkvm = {version="3.0.6", default-features = false, features = ["std"]}
 serde = { version = "1.0.229", features = ["derive"] }
 sha3 = "0.12.0"
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+serde_json = "1"
 slh-dsa = "0.2.0-rc.5"
+statement-v2 = { path = "../statement-v2" }
+litecoin-lite = { path = "../litecoin-lite" }

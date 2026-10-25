@@ -1,17 +1,17 @@
 use std::{
     array,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     io::{Cursor, Read},
-    time::SystemTime,
 };
 
-use litecoin::consensus::Decodable;
-// hello-world/methods/guest/src/main.rs
-use risc0_zkvm::guest::env::{self, FdReader, FdWriter};
+use risc0_zkvm::guest::env;
 use serde::{Deserialize, Serialize};
-use sha3::{Digest, digest::typenum::Unsigned};
+use sha3::Digest;
 use slh_dsa::signature::Verifier;
-use webauthn::{AuthenticatorAssertionResponse, Challenge, Credential, RelyingParty};
+
+mod webauthn;
+use webauthn::{PasskeyAssertion, PasskeyCredential};
+
 risc0_zkvm::guest::entry!(main);
 enum CompelledResultOp {
     Noop,
@@ -48,6 +48,13 @@ enum UserOp {
         key: [u8; 32],
     },
     VerifyStmt([u8; 32]),
+    /// Funding settlement (on-chain request sub-op 0x4): refund+reward in the policy's
+    /// coin, paid from the Store's holdings (plan §4.3).
+    Settle {
+        coin: [u8; 20],
+        refund: u128,
+        reward: u128,
+    },
 }
 impl CompelledResultOp {
     fn bytes(&self, v: &mut Vec<u8>) {
@@ -89,6 +96,16 @@ impl UserOp {
                 v.push(3);
                 v.extend(*a);
             }
+            UserOp::Settle {
+                coin,
+                refund,
+                reward,
+            } => {
+                v.push(4);
+                v.extend(*coin);
+                v.extend(refund.to_be_bytes());
+                v.extend(reward.to_be_bytes());
+            }
         }
     }
 }
@@ -126,14 +143,6 @@ impl Op {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct AuthenticatorAssertionResponse2 {
-    pub client_data_json: Vec<u8>,
-    pub authenticator_data: Vec<u8>,
-    pub signature: Vec<u8>,
-    pub user_handle: Option<Vec<u8>>,
-    pub credential_id: Vec<u8>,
-}
-#[derive(Serialize, Deserialize)]
 enum InputOp {
     SigHash {
         user: [u8; 20],
@@ -145,18 +154,34 @@ enum InputOp {
         ctr: u64,
         funds_data: Vec<u8>,
         claim_data: Vec<u8>,
-        cred: Credential,
+        cred: PasskeyCredential,
         cred_sig: Vec<u8>,
-        response: AuthenticatorAssertionResponse2,
+        response: PasskeyAssertion,
+    },
+    /// v2 (ALT2 envelope, plan §3.2): nonce lives in the envelope; claim contents for
+    /// kind-0x01 text claims ride along in claim order (digest-verified in-guest).
+    RespondV2 {
+        user: [u8; 20],
+        funds_data: Vec<u8>,
+        claim_contents: Vec<Vec<u8>>,
+        cred: PasskeyCredential,
+        cred_sig: Vec<u8>,
+        response: PasskeyAssertion,
     },
 }
 
-const RA: [u8; 20] = *include_bytes!("ra.bin");
+/// Dev RA identity: Anvil account #9. Production RA rotation = new policy image
+/// (plan §5.6); the address is source-committed so the guest builds reproducibly
+/// (fixes the missing ra.bin build break, plan §7.1).
+const RA: [u8; 20] = hex_literal::hex!("a0Ee7A142d267C1f36714E4a8F75612F20a79720");
 
 const CB_LTC: [u8; 20] = hex_literal::hex!("cb17C9Db87B595717C857a08468793f5bAb6445F");
 
 fn main() {
     let mut commit_buf: Vec<u8> = Vec::new();
+    // VerifyStmt dedup across the whole action stream (canonical OOV3 settles are not
+    // idempotent at the statement level; plan §3.4.4).
+    let mut seen_stmts: BTreeSet<[u8; 32]> = BTreeSet::new();
     macro_rules! commit_op {
         ($a:expr) => {
             match $a {
@@ -250,35 +275,9 @@ fn main() {
                     }
                     s.push(b);
                 };
-                let rp = RelyingParty::new(&s, &format!("https://{s}"), &format!("AutoLift:{s}"));
-                let mut hash = sha3::Keccak256::new();
-                hash.update(&id);
-                hash.update(s.as_bytes());
-                let challenge = hash.finalize().0;
-                let auth_result = rp
-                    .verify_authentication(
-                        &cred,
-                        &Challenge {
-                            bytes: { challenge.into_iter().collect() },
-                            created_at: SystemTime::now(),
-                        },
-                        &match response {
-                            AuthenticatorAssertionResponse2 {
-                                client_data_json,
-                                authenticator_data,
-                                signature,
-                                user_handle,
-                                credential_id,
-                            } => AuthenticatorAssertionResponse {
-                                client_data_json,
-                                authenticator_data,
-                                signature,
-                                user_handle,
-                                credential_id,
-                            },
-                        },
-                    )
-                    .unwrap();
+                let challenge = statement_v2::passkey_challenge(&id, &s);
+                webauthn::verify_authentication(&cred, &s, &challenge, &response)
+                    .expect("passkey verification failed");
                 let mut c = Cursor::new(claim_data);
                 while let Some(op) = i.next() {
                     let mut op_root = [0u8; 32];
@@ -303,24 +302,24 @@ fn main() {
                     let mut leaf = sha3::Keccak256::new();
                     match op {
                         0 => {
-                            let blk = litecoin::Block::consensus_decode(&mut c).unwrap();
-                            request_user!(UserOp::VerifyStmt({
-                                let mut s = sha3::Keccak256::new();
-                                s.update("The following is a valid Litecoin block hash:");
-                                s.update("0x");
-                                s.update(&hex::encode(blk.block_hash()));
-                                s.finalize().0
-                            }));
+                            let blk = litecoin_lite::parse_block(&mut c).unwrap();
+                            // Canonical statement rendering lives in statement-v2
+                            // (minimal-length hex — matches proposeExterns on-chain;
+                            // fixes the padded-hex latent bug for leading-zero hashes).
+                            let stmt = statement_v2::render_statement_template(
+                                statement_v2::TEMPLATE_LITECOIN_BLOCK_HASH,
+                                &blk.hash,
+                            );
+                            let stmt_hash = statement_v2::keccak256(&[stmt.as_bytes()]);
+                            if seen_stmts.insert(stmt_hash) {
+                                request_user!(UserOp::VerifyStmt(stmt_hash));
+                            }
                             let target: [u8; 32] = array::from_fn(|_| i.next().unwrap());
                             leaf.update(&target);
-                            let mut amt = 0;
-                            for t in blk.txdata {
-                                for o in t.output {
-                                    if sha3::Keccak256::digest(o.script_pubkey.to_bytes()).0
-                                        == target
-                                    {
-                                        amt += o.value.to_sat();
-                                    }
+                            let mut amt: u64 = 0;
+                            for (value, script_pubkey) in &blk.outputs {
+                                if sha3::Keccak256::digest(script_pubkey).0 == target {
+                                    amt += value;
                                 }
                             }
                             amt += amt >> 5;
@@ -356,6 +355,114 @@ fn main() {
                     }
                     assert_eq!(leaf, op_root);
                 }
+            }
+            InputOp::RespondV2 {
+                user,
+                funds_data,
+                claim_contents,
+                cred,
+                cred_sig,
+                response,
+            } => {
+                let parsed = statement_v2::decode(&funds_data).expect("bad v2 envelope");
+                let id = statement_v2::funding_request_id(&user, parsed.policy.nonce, &funds_data);
+                // RA registration binding (on-chain CheckSig; enrollment-only, plan §5.6)
+                commit_op!(Op::CheckSig {
+                    addr: RA,
+                    hash: statement_v2::keccak256(&[&cred.id, &cred.user_id, &user]),
+                    sig: cred_sig
+                });
+                let funds_data_hash = statement_v2::keccak256(&[&funds_data]);
+                macro_rules! request_user {
+                    ($a:expr) => {
+                        commit_op!(Op::Request {
+                            id,
+                            funds_data_hash,
+                            op: $a
+                        });
+                    };
+                }
+                request_user!(UserOp::CheckUserPubKey {
+                    key: statement_v2::keccak256(&[&cred.user_id])
+                });
+                // Platform passkey: the challenge binds (cell, nonce, statement, origin).
+                let challenge = statement_v2::passkey_challenge(&id, &parsed.rp_id);
+                webauthn::verify_authentication(&cred, &parsed.rp_id, &challenge, &response)
+                    .expect("passkey verification failed");
+                // Claims
+                let mut contents = claim_contents.into_iter();
+                let mut claims_valid = 0usize;
+                for claim in &parsed.claims {
+                    match claim {
+                        statement_v2::Claim::TextContent {
+                            origin,
+                            content_digest,
+                            checks,
+                        } => {
+                            let content = contents.next().expect("missing claim content");
+                            assert!(
+                                statement_v2::origin_matches_rp_id(origin, &parsed.rp_id),
+                                "text origin outside rpId"
+                            );
+                            assert_eq!(
+                                statement_v2::sha256(&content),
+                                *content_digest,
+                                "text content digest mismatch"
+                            );
+                            assert!(
+                                statement_v2::eval_text_checks(&content, checks),
+                                "text checks failed"
+                            );
+                            claims_valid += 1;
+                        }
+                        statement_v2::Claim::RegistryFact(stmt_hash) => {
+                            if seen_stmts.insert(*stmt_hash) {
+                                request_user!(UserOp::VerifyStmt(*stmt_hash));
+                            }
+                            claims_valid += 1;
+                        }
+                        statement_v2::Claim::RaAttested {
+                            subject,
+                            payload_digest,
+                            signature,
+                        } => {
+                            commit_op!(Op::CheckSig {
+                                addr: RA,
+                                hash: statement_v2::keccak256(&[subject, payload_digest]),
+                                sig: signature.clone()
+                            });
+                            claims_valid += 1;
+                        }
+                        statement_v2::Claim::ExternStatement { template_id, params } => {
+                            let stmt = statement_v2::render_statement_template(
+                                *template_id,
+                                params
+                                    .as_slice()
+                                    .try_into()
+                                    .expect("extern params must be a 32-byte hash"),
+                            );
+                            let h = statement_v2::keccak256(&[stmt.as_bytes()]);
+                            if seen_stmts.insert(h) {
+                                request_user!(UserOp::VerifyStmt(h));
+                            }
+                            claims_valid += 1;
+                        }
+                    }
+                }
+                // Policy engine (policy-zero): context present ⇒ declared amounts pass;
+                // no claims ⇒ no funding (plan §2.4).
+                let (refund, reward) =
+                    statement_v2::policy_zero_amounts(claims_valid, &parsed.policy)
+                        .expect("policy: context required");
+                assert_eq!(refund, parsed.policy.refund, "policy: refund mismatch");
+                assert_eq!(reward, parsed.policy.reward, "policy: reward mismatch");
+                request_user!(UserOp::Settle {
+                    coin: parsed.policy.coin,
+                    refund,
+                    reward
+                });
+                // User-declared effect ops (extension-built, id/funds-data-hash bound):
+                env::commit_slice(&parsed.ops);
             }
         }
     }
