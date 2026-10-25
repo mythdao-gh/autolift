@@ -387,6 +387,12 @@ What this means concretely:
   guest/policy-image change only (same migration property as §3.4.7); tracked as a P8
   candidate, not P7 scope.
 
+**Audit result (T-8.5)**: every signature-consuming path is ERC-1271-ready or
+caller-based — `CheckSig` via `SignatureChecker` (contract + EOA tested), RA binding
+via `CheckSig` (RA-as-contract tested), `coinOwner` via allowance (contract coinOwner
+tested), Store admin via `Ownable` `msg.sender` (contract owner tested). The only
+asymmetric-keyed surface is Cell identity (SLH-DSA), by design.
+
 ---
 
 ## 4. Contract changes
