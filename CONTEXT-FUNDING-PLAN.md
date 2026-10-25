@@ -1,10 +1,13 @@
 # Context-Funded Transactions — P7 Plan
 
-**Status:** DRAFT v4 — owner review round 3 incorporated (optimistic registry covers only
-non-programmable facts; text claims are in-ZK viewpoint attestation, never optimistic
-statements; the funding policy has no optimistic statement). Rounds 1–2 decisions retained.
-Not yet integrated into `MASTER-PLAN.md` (becomes phase **P7**, tasks **T-8.1…T-8.12** on
-final approval).
+**Status:** IMPLEMENTED (P7 complete). Owner review rounds 1–4 incorporated. MASTER-PLAN
+WS-G tracks it. Implementation deviations from this plan are listed in §10.
+
+**E2E proof:** `wallitify/extension/e2e/autolift-funding.test.ts` — the full loop through
+the built extension on Anvil (real cell deploy, on-chain ERC-1271 SLH-DSA validation, CDP
+virtual-authenticator passkey ceremonies, the guest executed in the zkVM with real
+verification, ERC20 refund+reward settled from the Store's holdings, and the
+dispute-resolved-false + expiry-sweep path).
 
 **Resolves the deferred scope of** `MASTER-PLAN.md` T-4.7 ("a rewards-facing UX (funding
 flows, OOV3 assertion lifecycle) is a separate future plan") and §9's rewards-wallet
@@ -638,6 +641,32 @@ pole), extension last (T-8.8–8.10) on the proven harness.
 
 ---
 
+## 10. Implementation deviations (as built)
+
+- **FundingCore split.** The Store crossed EIP-170's 24 KiB once the funding surface
+  landed; the ledger (obligations, reservations, caps, policy registry) lives in
+  `src/FundingCore.sol`, deployed standalone and wired by `setFundingCore` (owner). The
+  Store's public surface is unchanged; readers use `store.fundingCore()`.
+- **Sweep mechanism.** `sweepExpired` recovers via the new Store-gated
+  `Cell.compelledTransferNative` — OZ's draft-ERC7821 base authorizes only
+  `address(this)` (the planned compelled-`execute` path never existed).
+- **Guest commit order.** The guest commits `Settle` BEFORE `VerifyStmt` entries: the
+  statement settle pulls its `bond >> 5` fee from the Cell, which is only funded by the
+  Settle (atomicity makes the order safe).
+- **Cell self-call.** `Cell.requestFunds` is the one-arg entry; the funding userOp calls
+  the Cell, which forwards to the Store.
+- **Extension packaging (OQ-17 → decided).** The autolift wallet ships as a wallitify
+  built-in wallet config (internal in-process registration — extension pages can't host
+  the stub; MV3 service workers can't dynamic-import; vite's modulepreload helper is
+  window/document-dependent). No standalone build needed.
+- **Environment fixes found en route**: `adapters/userop.ts` used `Buffer` at module top
+  level (fatal in MV3 SWs; now `toUtf8Bytes`); the passkey stub accepts SPKI DER keys
+  (Chrome's virtual authenticator) alongside COSE; the guest previously could not build
+  for the zkVM target at all (ra.bin missing; caden→ring and litecoin→secp256k1-sys are
+  target-incompatible — WebAuthn P-256 verification and Litecoin block decoding are now
+  hand-rolled in-guest); the canonical statement render is OZ minimal-length hex
+  (leading-zero latent bug fixed across TS/Rust/contract).
+
 ## 9. Decisions and open questions
 
 ### 9.1 Decided (owner review rounds 1–2)
@@ -664,8 +693,9 @@ pole), extension last (T-8.8–8.10) on the proven harness.
 - **OQ-11** — Bond poster default: self-bond (default) vs bond-liquidity third party?
 - **OQ-12** — Bond-currency fee float UX: silent top-up (default) vs surfaced?
 - **OQ-13** — Steel timing: first Ethereum-state predicate migration after P7 (default)?
-- **OQ-17** *(new)* — Extension packaging: wallitify wallet config (default) vs
-  standalone custom build — decision point at T-8.11.
+- ~~**OQ-17** — Extension packaging~~ → **decided (T-8.11)**: wallitify built-in wallet
+  config. The e2e proves the full loop through it; a standalone build would duplicate the
+  provider merge, approval UI, and ceremony plumbing for no capability gain.
 
 ---
 
