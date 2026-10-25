@@ -9,6 +9,58 @@ use sha3::{Digest, Keccak256};
 
 pub const MAGIC: &[u8; 4] = b"ALT2";
 
+/// Proof-IO types shared by the guest and the host runner (single serde definition —
+/// risc0's env read/write codec makes the wire format order-sensitive).
+pub mod io {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Serialize, Deserialize, Clone, Debug)]
+    pub struct PasskeyCredential {
+        pub id: Vec<u8>,
+        pub user_id: Vec<u8>,
+        pub pubkey_x: [u8; 32],
+        pub pubkey_y: [u8; 32],
+    }
+
+    #[derive(Serialize, Deserialize, Clone, Debug)]
+    pub struct PasskeyAssertion {
+        pub client_data_json: Vec<u8>,
+        pub authenticator_data: Vec<u8>,
+        /// ASN.1 DER ECDSA signature, as authenticators return it.
+        pub signature: Vec<u8>,
+        pub user_handle: Option<Vec<u8>>,
+        pub credential_id: Vec<u8>,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    pub enum InputOp {
+        SigHash {
+            user: [u8; 20],
+            data: Vec<u8>,
+            pubkey_sig: Vec<u8>,
+        },
+        Respond {
+            user: [u8; 20],
+            ctr: u64,
+            funds_data: Vec<u8>,
+            claim_data: Vec<u8>,
+            cred: PasskeyCredential,
+            cred_sig: Vec<u8>,
+            response: PasskeyAssertion,
+        },
+        /// v2 (ALT2 envelope, plan §3.2): nonce lives in the envelope; claim contents
+        /// for kind-0x01 text claims ride along in claim order (digest-verified).
+        RespondV2 {
+            user: [u8; 20],
+            funds_data: Vec<u8>,
+            claim_contents: Vec<Vec<u8>>,
+            cred: PasskeyCredential,
+            cred_sig: Vec<u8>,
+            response: PasskeyAssertion,
+        },
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub advance: u128,

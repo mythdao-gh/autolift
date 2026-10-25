@@ -17,27 +17,11 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::EncodedPoint;
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier as _};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
+use statement_v2::io::{PasskeyAssertion, PasskeyCredential};
 use statement_v2::sha256;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct PasskeyCredential {
-    pub id: Vec<u8>,
-    pub user_id: Vec<u8>,
-    pub pubkey_x: [u8; 32],
-    pub pubkey_y: [u8; 32],
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct PasskeyAssertion {
-    pub client_data_json: Vec<u8>,
-    pub authenticator_data: Vec<u8>,
-    /// ASN.1 DER ECDSA signature, as authenticators return it.
-    pub signature: Vec<u8>,
-    pub user_handle: Option<Vec<u8>>,
-    pub credential_id: Vec<u8>,
-}
 
 #[derive(Deserialize)]
 struct ClientData {

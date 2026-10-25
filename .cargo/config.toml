@@ -1,4 +1,4 @@
-# The risc0 zkVM guest target needs getrandom's risc0 backend (getrandom 0.3 has no
-# default for riscv32im-risc0-zkvm-elf). No parent config exists (checked).
+# The risc0 zkVM guest target has no default getrandom backend; "custom" compiles
+# (we never call guest rng). risc0-build supplies the program-layout link flags.
 [target.riscv32im-risc0-zkvm-elf]
 rustflags = ["--cfg", 'getrandom_backend="custom"']

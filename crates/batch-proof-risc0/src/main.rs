@@ -10,7 +10,7 @@ use sha3::Digest;
 use slh_dsa::signature::Verifier;
 
 mod webauthn;
-use webauthn::{PasskeyAssertion, PasskeyCredential};
+use statement_v2::io::{InputOp, PasskeyAssertion, PasskeyCredential};
 
 risc0_zkvm::guest::entry!(main);
 enum CompelledResultOp {
@@ -142,34 +142,6 @@ impl Op {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-enum InputOp {
-    SigHash {
-        user: [u8; 20],
-        data: Vec<u8>,
-        pubkey_sig: Vec<u8>,
-    },
-    Respond {
-        user: [u8; 20],
-        ctr: u64,
-        funds_data: Vec<u8>,
-        claim_data: Vec<u8>,
-        cred: PasskeyCredential,
-        cred_sig: Vec<u8>,
-        response: PasskeyAssertion,
-    },
-    /// v2 (ALT2 envelope, plan §3.2): nonce lives in the envelope; claim contents for
-    /// kind-0x01 text claims ride along in claim order (digest-verified in-guest).
-    RespondV2 {
-        user: [u8; 20],
-        funds_data: Vec<u8>,
-        claim_contents: Vec<Vec<u8>>,
-        cred: PasskeyCredential,
-        cred_sig: Vec<u8>,
-        response: PasskeyAssertion,
-    },
-}
-
 /// Dev RA identity: Anvil account #9. Production RA rotation = new policy image
 /// (plan §5.6); the address is source-committed so the guest builds reproducibly
 /// (fixes the missing ra.bin build break, plan §7.1).
@@ -200,7 +172,8 @@ fn main() {
                 data,
                 pubkey_sig,
             } => {
-                let (pubkey, sig) = pubkey_sig.split_at(64);
+                // Sha2-128s: pk = 2N = 32 bytes, then the 7856-byte signature.
+                let (pubkey, sig) = pubkey_sig.split_at(32);
                 for (i, data) in data.chunks_exact(32).enumerate() {
                     commit_op!(Op::Mint({
                         let mut s = sha3::Keccak256::new();

@@ -1,0 +1,20 @@
+[package]
+name = "batch-proof-host"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.risc0]
+methods = ["../batch-proof-risc0"]
+
+[dependencies]
+risc0-zkvm = { version = "3.0.6" }
+risc0-binfmt = "3"
+serde = { version = "1.0.229", features = ["derive"] }
+statement-v2 = { path = "../statement-v2" }
+hex = "0.4.3"
+
+[build-dependencies]
+risc0-build = "3"
+
+[dev-dependencies]
+slh-dsa = "0.2.0-rc.5"
