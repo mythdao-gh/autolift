@@ -88,8 +88,8 @@ contract ContractSigsTest is Test {
         Store governed = Store(payable(address(new StoreProxy(address(new Store()), address(admin)))));
         admin.setCore(governed, new FundingCore(address(governed)));
         admin.setCaps(governed, 1 ether, 2 ether, 3);
-        assertEq(governed.maxPerRequestNative(), 1 ether, "contract admin set caps");
-        assertEq(governed.maxPayoutPerRequest(), 3);
+        assertEq(governed.fundingCore().maxPerRequestNative(), 1 ether, "contract admin set caps");
+        assertEq(governed.fundingCore().maxPayoutPerRequest(), 3);
     }
 }
 

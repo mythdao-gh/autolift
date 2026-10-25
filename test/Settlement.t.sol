@@ -71,11 +71,11 @@ contract SettlementTest is Test {
         store.applyActionsZK(settleActions(id), coinOwner, "seal");
         assertEq(coin.balanceOf(address(cell)), 1500, "cell paid refund+reward");
         assertEq(coin.balanceOf(address(store)), storeBefore - 1500, "store paid out");
-        FundingCore.Obligation memory ob = store.obligationOf(id);
+        FundingCore.Obligation memory ob = store.fundingCore().obligationOf(id);
         assertEq(ob.status, 1, "settled");
-        assertEq(store.reservedNative(), 0, "native released");
-        assertEq(store.reservedPayout(COIN), 0, "payout released");
-        assertEq(store.openPerCellNative(cell), 0, "cell open released");
+        assertEq(store.fundingCore().reservedNative(), 0, "native released");
+        assertEq(store.fundingCore().reservedPayout(COIN), 0, "payout released");
+        assertEq(store.fundingCore().openPerCellNative(cell), 0, "cell open released");
     }
 
     function test_settle_mismatch_reverts() public {
@@ -123,9 +123,9 @@ contract SettlementTest is Test {
         store.sweepExpired(id);
         assertEq(address(store).balance, storeBefore + 0.005 ether, "advance recovered");
         assertEq(address(cell).balance, 0, "cell drained of advance");
-        assertEq(store.reservedNative(), 0);
-        assertEq(store.reservedPayout(COIN), 0);
-        assertEq(store.obligationOf(id).status, 2, "swept");
+        assertEq(store.fundingCore().reservedNative(), 0);
+        assertEq(store.fundingCore().reservedPayout(COIN), 0);
+        assertEq(store.fundingCore().obligationOf(id).status, 2, "swept");
     }
 
     function test_sweep_absorbs_shortfall() public {

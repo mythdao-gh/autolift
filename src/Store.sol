@@ -90,18 +90,6 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
         fundingCore.revokePolicy(policyId);
         emit PolicyRevoked(policyId);
     }
-    function policyImage(bytes32 policyId) external view returns(bytes32){
-        return fundingCore.policyImages(policyId);
-    }
-    function obligationOf(bytes32 id) external view returns(FundingCore.Obligation memory){
-        return fundingCore.obligationOf(id);
-    }
-    function reservedNative() external view returns(uint256){ return fundingCore.reservedNative(); }
-    function reservedPayout(address coin) external view returns(uint256){ return fundingCore.reservedPayout(coin); }
-    function openPerCellNative(Cell cell) external view returns(uint256){ return fundingCore.openPerCellNative(cell); }
-    function maxPerRequestNative() external view returns(uint128){ return fundingCore.maxPerRequestNative(); }
-    function maxPerCellOpenNative() external view returns(uint128){ return fundingCore.maxPerCellOpenNative(); }
-    function maxPayoutPerRequest() external view returns(uint128){ return fundingCore.maxPayoutPerRequest(); }
     function implementation() external view returns (address){
         return address(prototypeCell);
     }

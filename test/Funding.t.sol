@@ -74,7 +74,7 @@ contract FundingTest is Test {
         request(fundsDataBasic);
 
         assertEq(address(cell).balance, cellBefore + 0.005 ether, "advance paid");
-        FundingCore.Obligation memory ob = store.obligationOf(id);
+        FundingCore.Obligation memory ob = store.fundingCore().obligationOf(id);
         assertEq(address(payable(address(ob.cell))), address(cell), "obligation cell");
         assertEq(ob.policy.advance, 0.005 ether, "obligation advance");
         assertEq(ob.policy.coin, address(coin), "obligation coin");
@@ -82,9 +82,9 @@ contract FundingTest is Test {
         assertEq(ob.policy.reward, 500, "obligation reward");
         assertEq(ob.requestedAt, uint64(block.timestamp), "obligation timestamp");
         assertEq(ob.status, 0, "obligation open");
-        assertEq(store.reservedNative(), 0.005 ether, "native reserved");
-        assertEq(store.reservedPayout(address(coin)), 1500, "payout reserved");
-        assertEq(store.openPerCellNative(cell), 0.005 ether, "cell open");
+        assertEq(store.fundingCore().reservedNative(), 0.005 ether, "native reserved");
+        assertEq(store.fundingCore().reservedPayout(address(coin)), 1500, "payout reserved");
+        assertEq(store.fundingCore().openPerCellNative(cell), 0.005 ether, "cell open");
         assertEq(store.requestCounter(), 1, "counter bumped");
     }
 
@@ -106,7 +106,7 @@ contract FundingTest is Test {
 
     function test_registered_policy_allows_request() public {
         request(fundsDataBasic);
-        assertEq(store.policyImage(policyIdAb), bytes32(uint256(2)));
+        assertEq(store.fundingCore().policyImages(policyIdAb), bytes32(uint256(2)));
     }
 
     function test_registerPolicy_owner_only() public {
@@ -189,7 +189,7 @@ contract FundingTest is Test {
         emit Store.FundsRequested(cell, legacy, 0);
         store.requestFunds(cell, legacy);
         assertEq(address(cell).balance, 0, "no advance on legacy");
-        assertEq(store.reservedNative(), 0, "no reservation on legacy");
+        assertEq(store.fundingCore().reservedNative(), 0, "no reservation on legacy");
         assertEq(store.requestCounter(), 1, "counter bumped");
     }
 
