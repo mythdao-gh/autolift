@@ -11,6 +11,6 @@ optimizer = true
 optimizer_runs = 200
 
 # Tests pin SLH-DSA vectors from the vendored library's differential set.
-fs_permissions = [{ access = "read", path = "./lib/slhdsa-solidity/test/vectors" }]
+fs_permissions = [{ access = "read", path = "./lib/slhdsa-solidity/test/vectors" }, { access = "read", path = "./test" }]
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options

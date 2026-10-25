@@ -1,0 +1,211 @@
+{
+  "cases": [
+    {
+      "name": "minimal-no-claims",
+      "rpId": "example.com",
+      "policy": {
+        "advance": "0x11c37937e08000",
+        "coin": "0x2222222222222222222222222222222222222222",
+        "refund": "0x3e8",
+        "reward": "0x1f4",
+        "expirySeconds": "0x258",
+        "policyId": "0xabababababababababababababababababababababababababababababababab",
+        "nonce": "0x7"
+      },
+      "claims": [],
+      "ops": "0x",
+      "cell": "0x1111111111111111111111111111111111111111",
+      "fundsData": "0x414c5432000b6578616d706c652e636f6dff00000000000000000011c37937e080002222222222222222222222222222222222222222000000000000000000000000000003e8000000000000000000000000000001f40000000000000258abababababababababababababababababababababababababababababababab00000000000000070000",
+      "keccak256": "0xe5782f95050fd4ef8889a4b10b6318148b5eb44fc62a80928ece6925a42affaf",
+      "requestId": "0x76885f3953086aa572c9041b549a3fa226d874ff32ba1ac894d5abde17487316",
+      "challenge": "0x555446f3c2316747c323ea11e314c9ef0308ea51afcf8fb36155455cb833ccec"
+    },
+    {
+      "name": "text-claim-all-checks",
+      "rpId": "shop.example.com",
+      "policy": {
+        "advance": "0x11c37937e08000",
+        "coin": "0x2222222222222222222222222222222222222222",
+        "refund": "0x3e8",
+        "reward": "0x1f4",
+        "expirySeconds": "0x258",
+        "policyId": "0xabababababababababababababababababababababababababababababababab",
+        "nonce": "0x7"
+      },
+      "claims": [
+        {
+          "kind": 1,
+          "origin": "https://shop.example.com/checkout",
+          "contentDigest": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "checks": [
+            {
+              "tag": 0,
+              "offset": 42,
+              "expected": "0x4f7264657220636f6e6669726d6564"
+            },
+            {
+              "tag": 1,
+              "substring": "0x746f74616c"
+            },
+            {
+              "tag": 2,
+              "digest": "0x2222222222222222222222222222222222222222222222222222222222222222"
+            },
+            {
+              "tag": 3,
+              "maxLen": 65536
+            }
+          ]
+        }
+      ],
+      "ops": "0x",
+      "cell": "0x1111111111111111111111111111111111111111",
+      "fundsData": "0x414c5432001073686f702e6578616d706c652e636f6dff00000000000000000011c37937e080002222222222222222222222222222222222222222000000000000000000000000000003e8000000000000000000000000000001f40000000000000258abababababababababababababababababababababababababababababababab000000000000000700010100000095002168747470733a2f2f73686f702e6578616d706c652e636f6d2f636865636b6f75741111111111111111111111111111111111111111111111111111111111111111000400000000130000002a4f7264657220636f6e6669726d65640100000005746f74616c02000000202222222222222222222222222222222222222222222222222222222222222222030000000400010000",
+      "keccak256": "0xa2956818d76e9fa0b98530a477b239f05778087f7b90d17bac25f96539a32a4d",
+      "requestId": "0xb9903d33e5c89eb0ca13533cbd054267a5f8c457a949c1fdd45221c71c7c6e98",
+      "challenge": "0x2a28ea384ebf0be9ecf990bc662156fdf0b469703dc48623a11d4228eb1ff784"
+    },
+    {
+      "name": "registry-fact-claim",
+      "rpId": "app.example.org",
+      "policy": {
+        "advance": "0x0",
+        "coin": "0x2222222222222222222222222222222222222222",
+        "refund": "0x0",
+        "reward": "0x0",
+        "expirySeconds": "0xe10",
+        "policyId": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "nonce": "0x0"
+      },
+      "claims": [
+        {
+          "kind": 2,
+          "stmtHash": "0x3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      ],
+      "ops": "0x004444444444444444444444444444444444444444444444444444444444444444",
+      "cell": "0x1111111111111111111111111111111111111111",
+      "fundsData": "0x414c5432000f6170702e6578616d706c652e6f7267ff00000000000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000000000000000000000000e1000000000000000000000000000000000000000000000000000000000000000000000000000000000000102000000203333333333333333333333333333333333333333333333333333333333333333004444444444444444444444444444444444444444444444444444444444444444",
+      "keccak256": "0xf89aada8f05a0943890988b2b65f4b90e677884016317521808bcd16589a9c32",
+      "requestId": "0x2bd7d347b7a9b45ee79df9661d059ab89402063d125c04d3a156b6cf5f6bddc7",
+      "challenge": "0x98d4a1f7d3a985b4561f4ca07b19646f8c9c0339a681c8eca5ae6aabcc147aa4"
+    },
+    {
+      "name": "ra-attested-claim",
+      "rpId": "wallet.example.net",
+      "policy": {
+        "advance": "0x11c37937e08000",
+        "coin": "0x2222222222222222222222222222222222222222",
+        "refund": "0x3e8",
+        "reward": "0x1f4",
+        "expirySeconds": "0x258",
+        "policyId": "0xabababababababababababababababababababababababababababababababab",
+        "nonce": "0x7"
+      },
+      "claims": [
+        {
+          "kind": 3,
+          "subject": "0x5555555555555555555555555555555555555555555555555555555555555555",
+          "payloadDigest": "0x6666666666666666666666666666666666666666666666666666666666666666",
+          "signature": "0x7777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777"
+        }
+      ],
+      "ops": "0x",
+      "cell": "0x1111111111111111111111111111111111111111",
+      "fundsData": "0x414c5432001277616c6c65742e6578616d706c652e6e6574ff00000000000000000011c37937e080002222222222222222222222222222222222222222000000000000000000000000000003e8000000000000000000000000000001f40000000000000258abababababababababababababababababababababababababababababababab000000000000000700010300000081555555555555555555555555555555555555555555555555555555555555555566666666666666666666666666666666666666666666666666666666666666667777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777",
+      "keccak256": "0xa399b927e723003ed0376cf9f1b184a758739a7b89c257ac6d84e3496cb2f5eb",
+      "requestId": "0x94a7f569bd3a4186b503336cbae3aa19f7a58ad270526ed49e19aee4153cec2e",
+      "challenge": "0x68fbe113009642356a3957fcf59cc9bc1d3e01224db0ce4eb92794a4f651cbe7"
+    },
+    {
+      "name": "extern-statement-claims",
+      "rpId": "oracle.example.io",
+      "policy": {
+        "advance": "0x11c37937e08000",
+        "coin": "0x2222222222222222222222222222222222222222",
+        "refund": "0x3e8",
+        "reward": "0x1f4",
+        "expirySeconds": "0x258",
+        "policyId": "0xabababababababababababababababababababababababababababababababab",
+        "nonce": "0x7"
+      },
+      "claims": [
+        {
+          "kind": 4,
+          "templateId": 0,
+          "params": "0x8888888888888888888888888888888888888888888888888888888888888888"
+        },
+        {
+          "kind": 4,
+          "templateId": 1,
+          "params": "0x9999999999999999999999999999999999999999999999999999999999999999"
+        }
+      ],
+      "ops": "0x",
+      "cell": "0x1111111111111111111111111111111111111111",
+      "fundsData": "0x414c543200116f7261636c652e6578616d706c652e696fff00000000000000000011c37937e080002222222222222222222222222222222222222222000000000000000000000000000003e8000000000000000000000000000001f40000000000000258abababababababababababababababababababababababababababababababab00000000000000070002040000002200008888888888888888888888888888888888888888888888888888888888888888040000002200019999999999999999999999999999999999999999999999999999999999999999",
+      "keccak256": "0x072da727d944649368132cb9d489f7bac03ff0edaad5262b56d76ca9552163f4",
+      "requestId": "0x2ae9d94f37b8d0e523ecba3f8a4c94f815138978dd5398f133c09114edd4039d",
+      "challenge": "0x5ac196ba021a1a618d78acb384860c129eb4b57c82d0d225bdbc9a3765b5fbb8"
+    },
+    {
+      "name": "everything-combined",
+      "rpId": "full.example.com",
+      "policy": {
+        "advance": "0x11c37937e08000",
+        "coin": "0x2222222222222222222222222222222222222222",
+        "refund": "0x3e8",
+        "reward": "0x1f4",
+        "expirySeconds": "0x258",
+        "policyId": "0xabababababababababababababababababababababababababababababababab",
+        "nonce": "0xffffffffffffffff"
+      },
+      "claims": [
+        {
+          "kind": 1,
+          "origin": "https://full.example.com/",
+          "contentDigest": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "checks": [
+            {
+              "tag": 1,
+              "substring": "0x6f6b"
+            }
+          ]
+        },
+        {
+          "kind": 2,
+          "stmtHash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "kind": 3,
+          "subject": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "payloadDigest": "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "signature": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "kind": 4,
+          "templateId": 0,
+          "params": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "ops": "0x03123456789012345678901234567890123456789001",
+      "cell": "0x1111111111111111111111111111111111111111",
+      "fundsData": "0x414c5432001066756c6c2e6578616d706c652e636f6dff00000000000000000011c37937e080002222222222222222222222222222222222222222000000000000000000000000000003e8000000000000000000000000000001f40000000000000258ababababababababababababababababababababababababababababababababffffffffffffffff00040100000044001968747470733a2f2f66756c6c2e6578616d706c652e636f6d2faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000101000000026f6b0200000020bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0300000080ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee04000000220000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff03123456789012345678901234567890123456789001",
+      "keccak256": "0x156cd37565cf4b8bd4d79c3bbc769653ab3867da0cf895ced05f8b087ae9dc39",
+      "requestId": "0x14610be01eaf0782f7e4a239ccf93d60ca72bce8e46e5216b733c914afd21873",
+      "challenge": "0x21c877810254471283726b7b13563d884b2ede91e7359c2c0125341416b95cca"
+    }
+  ],
+  "templates": [
+    {
+      "id": 0,
+      "blockHash": "0x8888888888888888888888888888888888888888888888888888888888888888",
+      "statement": "The following is a valid Litecoin block hash:0x8888888888888888888888888888888888888888888888888888888888888888"
+    },
+    {
+      "id": 1,
+      "blockHash": "0x9999999999999999999999999999999999999999999999999999999999999999",
+      "statement": "The following is a valid Bitcoin block hash:0x9999999999999999999999999999999999999999999999999999999999999999"
+    }
+  ]
+}
