@@ -20,7 +20,7 @@ use statement_v2::{io::SteelViews, keccak256};
 
 sol! {
     interface IStoreViews {
-        function cellPubKeys(address cell) external view returns (bytes32);
+        function cellPubKeys(address cell) external view returns (bytes);
     }
     interface IERC1271 {
         function isValidSignature(bytes32 hash, bytes signature) external view returns (bytes4);
@@ -93,9 +93,9 @@ pub fn run(
             cell: Address::from(*cell),
         };
         let ret = Contract::new(store, &evm).call_builder(&call).call();
-        let stored: [u8; 32] = ret.0;
+        let stored: &[u8] = ret.as_ref();
         assert_eq!(
-            keccak256(&[&stored]),
+            keccak256(&[stored]),
             *key,
             "steel: cellPubKeys mismatch"
         );

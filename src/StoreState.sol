@@ -24,7 +24,7 @@ abstract contract StoreState is Initializable, OwnableUpgradeable {
     }
     mapping(uint248 => uint256) sigs;
     mapping(bytes32 => Request) requests;
-    mapping(Cell => bytes) cellPubKeys;
+    mapping(Cell => bytes) public cellPubKeys;
     IRiscZeroVerifier verifier;
     bytes32 imageId;
     uint64 public requestCounter;

@@ -189,7 +189,7 @@ async fn steel_env_input(
     use risc0_steel::{Contract, ethereum::EthEvmEnv};
     sol! {
         interface IStoreViews {
-            function cellPubKeys(address cell) external view returns (bytes32);
+            function cellPubKeys(address cell) external view returns (bytes);
         }
         interface IERC1271 {
             function isValidSignature(bytes32 hash, bytes signature) external view returns (bytes4);
