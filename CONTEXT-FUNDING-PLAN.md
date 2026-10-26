@@ -643,6 +643,27 @@ pole), extension last (T-8.8–8.10) on the proven harness.
 
 ## 10. Implementation deviations (as built)
 
+- **Steel migration implemented (OQ-13 → done).** The pure view checks (CheckSig,
+  CheckUserPubKey) verify in-guest against a Steel-committed block: the guest
+  accumulates every view check it commits, requires the host's declarations to equal
+  that set, verifies them via Steel (cellPubKeys view call; ERC-1271 isValidSignature
+  for contract signers; secp256k1 ecrecover for EOAs), and appends the 96-byte Steel
+  commitment to the journal. The actions stream is unchanged. On-chain,
+  `applyActionsZK(policyId, journal, coinOwner, proof, steel)` validates the commitment
+  (block claim, recent blockhash, configured chain config id on the FundingCore) and
+  skips the on-chain re-checks; the 3-arg fallback path (and `steel=false`) runs every
+  check on-chain — the fallback stays live, and zeroing `steelConfigId` re-forces it.
+  risc0-steel v3.0.0 is vendored with revm's c-kzg dropped (blst needs libc; absent on
+  the zkVM target). VerifyStmt's truth check is NOT migrated — it rides the settlement
+  effect, which must run on-chain regardless.
+- **ApplyCore delegatecall split.** The actions interpreter + proof verification live
+  in `src/ApplyCore.sol`, executed under delegatecall (a live steel flag made LLVM
+  specialize the interpreter per entry point, blowing EIP-170; the split also gives
+  permanent headroom — Store 22.3 KiB, ApplyCore 5.5 KiB, FundingCore 4.6 KiB).
+  `src/StoreState.sol` holds the complete storage layout shared by both (declaration
+  order IS the layout); an unwired applyCore fails closed (delegatecall to zero would
+  succeed vacuously).
+
 - **FundingCore split.** The Store crossed EIP-170's 24 KiB once the funding surface
   landed; the ledger (obligations, reservations, caps, policy registry) lives in
   `src/FundingCore.sol`, deployed standalone and wired by `setFundingCore` (owner). The
