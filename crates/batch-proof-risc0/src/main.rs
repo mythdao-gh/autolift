@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use sha3::Digest;
 use slh_dsa::signature::Verifier;
 
+mod steel;
 mod webauthn;
-use statement_v2::io::{InputOp, PasskeyAssertion, PasskeyCredential};
+use statement_v2::io::{InputOp, PasskeyAssertion, PasskeyCredential, SteelViews};
 
 risc0_zkvm::guest::entry!(main);
 enum CompelledResultOp {
@@ -151,6 +152,12 @@ const CB_LTC: [u8; 20] = hex_literal::hex!("cb17C9Db87B595717C857a08468793f5bAb6
 
 fn main() {
     let mut commit_buf: Vec<u8> = Vec::new();
+    // Steel migration (OQ-13): view checks are accumulated as they are committed;
+    // when a SteelViews op arrives, steel::run verifies them all in-guest and appends
+    // the commitment. Without the op they fall through to on-chain verification.
+    let mut pending_sigs: Vec<([u8; 20], [u8; 32], Vec<u8>)> = Vec::new();
+    let mut pending_cells: Vec<([u8; 20], [u8; 32])> = Vec::new();
+    let mut steel_decl: Option<SteelViews> = None;
     // VerifyStmt dedup across the whole action stream (canonical OOV3 settles are not
     // idempotent at the statement level; plan §3.4.4).
     let mut seen_stmts: BTreeSet<[u8; 32]> = BTreeSet::new();
@@ -235,9 +242,11 @@ fn main() {
                         });
                     };
                 }
-                request_user!(UserOp::CheckUserPubKey {
-                    key: sha3::Keccak256::digest(&cred.user_id).0
-                });
+                {
+                    let key = sha3::Keccak256::digest(&cred.user_id).0;
+                    pending_cells.push((user, key));
+                    request_user!(UserOp::CheckUserPubKey { key });
+                }
                 let mut i = funds_data.into_iter();
 
                 let mut s = Vec::new();
@@ -340,11 +349,17 @@ fn main() {
                 let parsed = statement_v2::decode(&funds_data).expect("bad v2 envelope");
                 let id = statement_v2::funding_request_id(&user, parsed.policy.nonce, &funds_data);
                 // RA registration binding (on-chain CheckSig; enrollment-only, plan §5.6)
-                commit_op!(Op::CheckSig {
+                {
+                let __cs = Op::CheckSig {
                     addr: RA,
                     hash: statement_v2::keccak256(&[&cred.id, &cred.user_id, &user]),
                     sig: cred_sig
-                });
+                };
+                if let Op::CheckSig { addr, hash, sig } = &__cs {
+                    pending_sigs.push((*addr, *hash, sig.clone()));
+                }
+                commit_op!(__cs);
+            }
                 let funds_data_hash = statement_v2::keccak256(&[&funds_data]);
                 macro_rules! request_user {
                     ($a:expr) => {
@@ -355,9 +370,11 @@ fn main() {
                         });
                     };
                 }
-                request_user!(UserOp::CheckUserPubKey {
-                    key: statement_v2::keccak256(&[&cred.user_id])
-                });
+                {
+                    let key = statement_v2::keccak256(&[&cred.user_id]);
+                    pending_cells.push((user, key));
+                    request_user!(UserOp::CheckUserPubKey { key });
+                }
                 // Platform passkey: the challenge binds (cell, nonce, statement, origin).
                 let challenge = statement_v2::passkey_challenge(&id, &parsed.rp_id);
                 webauthn::verify_authentication(&cred, &parsed.rp_id, &challenge, &response)
@@ -402,11 +419,17 @@ fn main() {
                             payload_digest,
                             signature,
                         } => {
-                            commit_op!(Op::CheckSig {
+                            {
+                let __cs = Op::CheckSig {
                                 addr: RA,
                                 hash: statement_v2::keccak256(&[subject, payload_digest]),
                                 sig: signature.clone()
-                            });
+                            };
+                if let Op::CheckSig { addr, hash, sig } = &__cs {
+                    pending_sigs.push((*addr, *hash, sig.clone()));
+                }
+                commit_op!(__cs);
+            }
                             claims_valid += 1;
                         }
                         statement_v2::Claim::ExternStatement { template_id, params } => {
@@ -443,6 +466,12 @@ fn main() {
                 // User-declared effect ops (extension-built, id/funds-data-hash bound):
                 env::commit_slice(&parsed.ops);
             }
+            InputOp::SteelViews(decl) => {
+                steel_decl = Some(decl);
+            }
         }
+    }
+    if let Some(decl) = steel_decl {
+        steel::run(decl, pending_sigs, pending_cells);
     }
 }

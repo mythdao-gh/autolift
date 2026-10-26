@@ -8,13 +8,19 @@
 //!                               journal (= the on-chain actions bytes) as hex. With
 //!                               --prove, also produces a real receipt (slow on CPU).
 //!   image-id                  — prints the image id of the already-built guest ELF.
+//!   run <input.bin> [--prove] [--steel steel.json --rpc URL]
+//!                             — with --steel, appends a SteelViews op (the JSON
+//!                               declares the checks), builds the Steel env from the
+//!                               RPC at the latest block (preflighting every declared
+//!                               view call), and feeds it as a trailing typed read.
+//!   steel-config-id --chain-id N --spec cancun|prague
+//!                             — prints the Steel chain-config digest (the value
+//!                               Store.setSteelConfigId takes).
 //!
 //! The journal is what `Store.applyActionsZK(policyId, actions, coinOwner, seal)`
 //! consumes: `sha256(journal)` is the verified journal digest, and the seal is the
 //! receipt's (dev-mode or real).
 
-use std::path::PathBuf;
-use std::process::Command;
 
 use risc0_zkvm::{ExecutorEnv, ProverOpts, default_executor, default_prover};
 use statement_v2::io::InputOp;
@@ -31,20 +37,19 @@ fn guest_elf() -> &'static [u8] {
     BATCH_PROOF_RISC0_ELF
 }
 
-fn env_for(ops: &[InputOp]) -> ExecutorEnv<'static> {
-    let mut builder = ExecutorEnv::builder();
-    // The guest reads `for _ in 0u32..env::read()` then one InputOp per iteration.
-    builder.write(&(ops.len() as u32)).unwrap();
-    for op in ops {
-        builder.write(op).unwrap();
-    }
-    builder.build().unwrap()
-}
-
 fn read_input(path: &str) -> Vec<InputOp> {
     let bytes = std::fs::read(path).expect("input file unreadable");
     // risc0's serde codec (bincode-flavored): the file is a serialized Vec<InputOp>.
     risc0_zkvm::serde::from_slice(&bytes).expect("input is not a serialized Vec<InputOp>")
+}
+
+fn flag_value_opt(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .map(|i| args[i + 1].clone())
+}
+fn flag_value(args: &[String], name: &str) -> String {
+    flag_value_opt(args, name).unwrap_or_else(|| panic!("missing {name}"))
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -125,21 +130,149 @@ fn response_from(v: &serde_json::Value) -> statement_v2::io::PasskeyAssertion {
     }
 }
 
+/// Steel migration (OQ-13): the JSON declaration file.
+/// {"chainId":31337,"spec":"prague","store":"0x…","cells":["0x…"],
+///  "sigs":[{"addr":"0x…","digest":"0x…","sig":"0x…","contract":false}]}
+fn steel_decl_from_json(path: &str) -> statement_v2::io::SteelViews {
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("steel json unreadable"))
+            .expect("bad steel json");
+    let spec = json["spec"].as_str().expect("spec");
+    statement_v2::io::SteelViews {
+        chain_id: json["chainId"].as_u64().expect("chainId"),
+        spec_id: match spec {
+            "cancun" => 0,
+            "prague" => 1,
+            other => panic!("unknown spec {other}"),
+        },
+        store: unhex(json["store"].as_str().expect("store")).try_into().unwrap(),
+        cells: json["cells"]
+            .as_array()
+            .expect("cells")
+            .iter()
+            .map(|c| unhex(c.as_str().unwrap()).try_into().unwrap())
+            .collect(),
+        sigs: json["sigs"]
+            .as_array()
+            .expect("sigs")
+            .iter()
+            .map(|s| statement_v2::io::SteelSigDecl {
+                addr: unhex(s["addr"].as_str().unwrap()).try_into().unwrap(),
+                digest: unhex(s["digest"].as_str().unwrap()).try_into().unwrap(),
+                sig: unhex(s["sig"].as_str().unwrap()),
+                contract: s["contract"].as_bool().unwrap(),
+            })
+            .collect(),
+    }
+}
+
+fn steel_spec(chain_id: u64, spec_id: u8) -> risc0_steel::ethereum::EthChainSpec {
+    use risc0_steel::revm::primitives::hardfork::SpecId;
+    risc0_steel::config::ChainSpec::new_single(
+        chain_id,
+        match spec_id {
+            0 => SpecId::CANCUN,
+            1 => SpecId::PRAGUE,
+            s => panic!("unsupported spec id {s}"),
+        },
+    )
+}
+
+/// Builds the Steel env at the latest block, preflighting every declared view call
+/// (only preflighted state is available to the guest). Returns the guest input.
+async fn steel_env_input(
+    decl: &statement_v2::io::SteelViews,
+    rpc_url: &str,
+) -> risc0_steel::ethereum::EthEvmInput {
+    use alloy_primitives::{Address, B256, Bytes};
+    use alloy_sol_types::sol;
+    use risc0_steel::{Contract, ethereum::EthEvmEnv};
+    sol! {
+        interface IStoreViews {
+            function cellPubKeys(address cell) external view returns (bytes32);
+        }
+        interface IERC1271 {
+            function isValidSignature(bytes32 hash, bytes signature) external view returns (bytes4);
+        }
+    }
+    let spec = steel_spec(decl.chain_id, decl.spec_id);
+    let mut env = EthEvmEnv::builder()
+        .rpc(rpc_url.parse().expect("bad rpc url"))
+        .chain_spec(&spec)
+        .build()
+        .await
+        .expect("steel env build failed");
+    let store = Address::from(decl.store);
+    for cell in &decl.cells {
+        let call = IStoreViews::cellPubKeysCall {
+            cell: Address::from(*cell),
+        };
+        Contract::preflight(store, &mut env)
+            .call_builder(&call)
+            .call()
+            .await
+            .expect("cellPubKeys preflight failed");
+    }
+    for s in decl.sigs.iter().filter(|s| s.contract) {
+        let call = IERC1271::isValidSignatureCall {
+            hash: B256::from(s.digest),
+            signature: Bytes::from(s.sig.clone()),
+        };
+        Contract::preflight(Address::from(s.addr), &mut env)
+            .call_builder(&call)
+            .call()
+            .await
+            .expect("isValidSignature preflight failed");
+    }
+    env.into_input().await.expect("steel input failed")
+}
+
 fn main() {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
         Some("image-id") => println!("{}", image_id_hex()),
+        Some("steel-config-id") => {
+            let chain_id: u64 = flag_value(&args, "--chain-id").parse().expect("chain id");
+            let spec = flag_value(&args, "--spec");
+            let spec_id = match spec.as_str() {
+                "cancun" => 0,
+                "prague" => 1,
+                other => panic!("unknown spec {other}"),
+            };
+            println!("{:#x}", steel_spec(chain_id, spec_id).digest());
+        }
         Some("encode") => {
-            let input = args.next().expect("encode needs an input json file");
-            let output = args.next().expect("encode needs an output file");
+            let input = args.get(1).cloned().expect("encode needs an input json file");
+            let output = args.get(2).cloned().expect("encode needs an output file");
             encode_input(&input, &output);
         }
         Some("run") => {
-            let input = args.next().expect("run needs an input file");
-            let prove = args.any(|a| a == "--prove");
-            let ops = read_input(&input);
+            let input = args.get(1).cloned().expect("run needs an input file");
+            let prove = args.iter().any(|a| a == "--prove");
+            let mut ops = read_input(&input);
             let elf = guest_elf();
-            let env = env_for(&ops);
+            let mut builder = ExecutorEnv::builder();
+            if let Ok(steel_path) = std::env::var("STEEL_JSON").or_else(|_| {
+                flag_value_opt(&args, "--steel").ok_or(std::env::VarError::NotPresent)
+            }) {
+                let rpc = flag_value(&args, "--rpc");
+                let decl = steel_decl_from_json(&steel_path);
+                let input = tokio::runtime::Runtime::new()
+                    .unwrap()
+                    .block_on(steel_env_input(&decl, &rpc));
+                ops.push(InputOp::SteelViews(decl));
+                builder.write(&(ops.len() as u32)).unwrap();
+                for op in &ops {
+                    builder.write(op).unwrap();
+                }
+                builder.write(&input).unwrap();
+            } else {
+                builder.write(&(ops.len() as u32)).unwrap();
+                for op in &ops {
+                    builder.write(op).unwrap();
+                }
+            }
+            let env = builder.build().unwrap();
             if prove {
                 let receipt = default_prover()
                     .prove_with_opts(env, &elf, &ProverOpts::default())
@@ -163,7 +296,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: batch-proof-host image-id | run <input.bin> [--prove] (the guest builds via build.rs)"
+                "usage: batch-proof-host image-id | steel-config-id --chain-id N --spec S | run <input.bin> [--prove] [--steel steel.json --rpc URL]"
             );
             std::process::exit(2);
         }
@@ -198,8 +331,13 @@ mod tests {
             pubkey_sig: pubkey_sig.clone(),
         }];
         let elf = guest_elf();
+        let mut builder = ExecutorEnv::builder();
+        builder.write(&(ops.len() as u32)).unwrap();
+        for op in &ops {
+            builder.write(op).unwrap();
+        }
         let session = default_executor()
-            .execute(env_for(&ops), &elf)
+            .execute(builder.build().unwrap(), &elf)
             .expect("guest execution failed");
 
         // Expected journal: "hello autolift" is 14 bytes — the guest's

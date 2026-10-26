@@ -14,3 +14,12 @@ serde_json = "1"
 slh-dsa = "0.2.0-rc.5"
 statement-v2 = { path = "../statement-v2" }
 litecoin-lite = { path = "../litecoin-lite" }
+# Steel (OQ-13): view checks verified in-guest against a committed block. Git-pinned:
+# risc0-steel 3.x is published via git tags, not crates.io.
+# Vendored v3.0.0 with revm/c-kzg dropped (blst needs libc; absent on the zkVM target).
+risc0-steel = { path = "../../vendor/risc0-steel", default-features = false }
+# secp256k1 ecrecover for EOA CheckSigs in Steel mode (pure Rust, zkVM-safe).
+k256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+# alloy types for the Steel view calls (the steel `alloy` re-export is host-only).
+alloy-primitives = { version = "1.5.6", default-features = false }
+alloy-sol-types = { version = "1.5", default-features = false }

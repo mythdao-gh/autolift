@@ -32,6 +32,34 @@ pub mod io {
         pub credential_id: Vec<u8>,
     }
 
+    /// A CheckSig the guest must verify in Steel mode: EOA sigs verify by ecrecover
+    /// in-guest; contract signers by a Steel `isValidSignature` view call at the
+    /// committed block.
+    #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+    pub struct SteelSigDecl {
+        pub addr: [u8; 20],
+        pub digest: [u8; 32],
+        pub sig: Vec<u8>,
+        /// true = ERC-1271 contract signer (Steel view call); false = EOA (ecrecover).
+        pub contract: bool,
+    }
+
+    /// Steel migration (plan §3.6/OQ-13) declarations. When this op is present the
+    /// guest reads a trailing `EthEvmInput` (a separate env read after the op stream),
+    /// verifies every view check it committed (CheckSig / CheckUserPubKey) against the
+    /// committed block, and appends the 96-byte Steel commitment to the journal. The
+    /// declared cells/sigs must equal the accumulated checks exactly (set equality) —
+    /// a host cannot smuggle an unchecked op past the guest.
+    #[derive(Serialize, Deserialize, Clone, Debug)]
+    pub struct SteelViews {
+        pub chain_id: u64,
+        /// revm SpecId selector: 0 = CANCUN, 1 = PRAGUE.
+        pub spec_id: u8,
+        pub store: [u8; 20],
+        pub cells: Vec<[u8; 20]>,
+        pub sigs: Vec<SteelSigDecl>,
+    }
+
     #[derive(Serialize, Deserialize)]
     pub enum InputOp {
         SigHash {
@@ -58,6 +86,9 @@ pub mod io {
             cred_sig: Vec<u8>,
             response: PasskeyAssertion,
         },
+        /// Steel view-check declarations (plan §3.6). The Steel env input follows the
+        /// op stream as a separate typed read.
+        SteelViews(SteelViews),
     }
 }
 
