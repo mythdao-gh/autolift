@@ -3,6 +3,7 @@ pragma solidity ^0.8.13;
 
 import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
+import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 import {Cell} from "../src/Cell.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
@@ -32,6 +33,9 @@ contract ExternsTest is Test {
         oov3 = new MockOOV3(IERC20(address(bond)), BOND);
         oov3.setLiveness(1 hours);
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
+        vm.prank(owner);
+        store.setApplyCore(applyCore);
         vm.prank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(address(oov3)));
         cell = Cell(payable(address(store.newCellProxy(hex"01"))));

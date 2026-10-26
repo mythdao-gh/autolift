@@ -27,6 +27,10 @@ contract FundingCore {
     uint128 public maxPerCellOpenNative;
     uint128 public maxPayoutPerRequest;
     mapping(Cell => uint256) public openPerCellNative;
+    /// @notice Steel chain-config digest (steel configID) accepted for Steel-verified
+    /// view checks. 0 disables Steel mode entirely (fail-closed default; the owner can
+    /// also zero it to force the on-chain verification fallback back on).
+    bytes32 public steelConfigId;
 
     modifier onlyStore() {
         require(msg.sender == store, "only store");
@@ -35,6 +39,23 @@ contract FundingCore {
 
     constructor(address store_) {
         store = store_;
+    }
+
+    function setSteelConfigId(bytes32 configId) external onlyStore {
+        steelConfigId = configId;
+    }
+
+    /// @notice Validate a Steel commitment (Steel's Solidity-compatible
+    /// `Commitment`: abi.encode(uint256 id, bytes32 digest, bytes32 configID); id
+    /// packs the claim version (top 16 bits; 0 = block claim) and the block number
+    /// (low 64 bits)). Reverts unless it is a block claim for a recent block
+    /// (blockhash-verifiable) under the configured chain config.
+    function checkSteelCommit(bytes calldata steelCommit) external view {
+        require(steelCommit.length == 96, "bad steel commitment");
+        (uint256 id, bytes32 blockDigest, bytes32 cfg) = abi.decode(steelCommit, (uint256, bytes32, bytes32));
+        require(uint16(id >> 240) == 0, "not a block commitment");
+        require(cfg != 0 && cfg == steelConfigId, "steel config mismatch");
+        require(blockDigest != 0 && blockhash(uint64(id)) == blockDigest, "stale steel commitment");
     }
 
     function setFundingCaps(uint128 a, uint128 b, uint128 c) external onlyStore {

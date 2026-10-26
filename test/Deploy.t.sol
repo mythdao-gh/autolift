@@ -3,6 +3,7 @@ pragma solidity ^0.8.13;
 
 import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
+import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 import {Cell} from "../src/Cell.sol";
 import {CellProxy} from "../src/CellProxy.sol";
@@ -69,6 +70,9 @@ contract DeployScriptTest is Test {
     function test_configure_requires_image_id() public {
         MockRiscZeroVerifier verifier = new MockRiscZeroVerifier();
         StoreProxy proxy = new StoreProxy(address(new Store()), deployer);
+        address applyCore = address(new ApplyCore());
+        vm.prank(deployer);
+        Store(payable(address(proxy))).setApplyCore(applyCore);
         vm.setEnv("PRIVATE_KEY", vm.toString(DEPLOYER_KEY));
         vm.setEnv("STORE", vm.toString(address(proxy)));
         vm.setEnv("RISC_ZERO_VERIFIER", vm.toString(address(verifier)));

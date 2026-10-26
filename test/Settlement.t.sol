@@ -3,6 +3,8 @@ pragma solidity ^0.8.13;
 
 import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
+import {StoreState} from "../src/StoreState.sol";
+import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 import {Cell} from "../src/Cell.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
@@ -37,6 +39,9 @@ contract SettlementTest is Test {
         oov3 = new MockOOV3(IERC20(COIN), 320); // bond 320 ⇒ fee = bond>>5 = 10
         oov3.setLiveness(0); // immediate settlement; lifecycle liveness lives in Externs.t.sol
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
+        vm.prank(owner);
+        store.setApplyCore(applyCore);
         vm.startPrank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(address(oov3)));
         store.setFundingCore(new FundingCore(address(store)));
@@ -119,7 +124,7 @@ contract SettlementTest is Test {
         uint256 storeBefore = address(store).balance;
         vm.warp(block.timestamp + 601);
         vm.expectEmit(true, false, false, true, address(store));
-        emit Store.FundsSwept(id, 0.005 ether);
+        emit StoreState.FundsSwept(id, 0.005 ether);
         store.sweepExpired(id);
         assertEq(address(store).balance, storeBefore + 0.005 ether, "advance recovered");
         assertEq(address(cell).balance, 0, "cell drained of advance");
@@ -134,7 +139,7 @@ contract SettlementTest is Test {
         uint256 storeBefore = address(store).balance;
         vm.warp(block.timestamp + 601);
         vm.expectEmit(true, false, false, true, address(store));
-        emit Store.FundsSwept(id, 0.001 ether);
+        emit StoreState.FundsSwept(id, 0.001 ether);
         store.sweepExpired(id);
         assertEq(address(store).balance, storeBefore + 0.001 ether, "only what remains");
     }

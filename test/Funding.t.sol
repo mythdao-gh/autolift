@@ -3,6 +3,8 @@ pragma solidity ^0.8.13;
 
 import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
+import {StoreState} from "../src/StoreState.sol";
+import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 import {Cell} from "../src/Cell.sol";
 import {FundsDataV2} from "../src/FundsDataV2.sol";
@@ -37,6 +39,9 @@ contract FundingTest is Test {
         vm.etch(COIN, address(coin).code);
         coin = MockERC20(COIN);
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
+        vm.prank(owner);
+        store.setApplyCore(applyCore);
         vm.startPrank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
         store.setFundingCore(new FundingCore(address(store)));
@@ -69,7 +74,7 @@ contract FundingTest is Test {
     function test_v2_request_advances_and_reserves() public {
         bytes32 id = idOf(fundsDataBasic, 7);
         vm.expectEmit(true, true, false, true, address(store));
-        emit Store.FundsAdvanced(id, cell, 0.005 ether, address(coin), 1000, 500, uint64(block.timestamp) + 600);
+        emit StoreState.FundsAdvanced(id, cell, 0.005 ether, address(coin), 1000, 500, uint64(block.timestamp) + 600);
         uint256 cellBefore = address(cell).balance;
         request(fundsDataBasic);
 
@@ -90,6 +95,9 @@ contract FundingTest is Test {
 
     function test_policy_id_must_be_registered() public {
         Store fresh = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore());
+        vm.prank(owner);
+        fresh.setApplyCore(applyCore);
         vm.startPrank(owner);
         fresh.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
         fresh.setFundingCore(new FundingCore(address(fresh)));
@@ -141,6 +149,9 @@ contract FundingTest is Test {
 
     function test_native_solvency_enforced() public {
         Store poor = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore());
+        vm.prank(owner);
+        poor.setApplyCore(applyCore);
         vm.startPrank(owner);
         poor.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
         poor.setFundingCore(new FundingCore(address(poor)));
@@ -159,6 +170,9 @@ contract FundingTest is Test {
 
     function test_payout_solvency_enforced() public {
         Store poor = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore());
+        vm.prank(owner);
+        poor.setApplyCore(applyCore);
         vm.startPrank(owner);
         poor.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
         poor.setFundingCore(new FundingCore(address(poor)));
@@ -186,7 +200,7 @@ contract FundingTest is Test {
         bytes memory legacy = bytes("example.com\xfflegacy ops");
         vm.prank(address(cell));
         vm.expectEmit(false, false, false, true, address(store));
-        emit Store.FundsRequested(cell, legacy, 0);
+        emit StoreState.FundsRequested(cell, legacy, 0);
         store.requestFunds(cell, legacy);
         assertEq(address(cell).balance, 0, "no advance on legacy");
         assertEq(store.fundingCore().reservedNative(), 0, "no reservation on legacy");
@@ -220,10 +234,10 @@ contract FundingTest is Test {
         vm.expectCall(
             address(verifier), abi.encodeCall(verifier.verify, (bytes("seal"), bytes32(uint256(2)), journal))
         );
-        store.applyActionsZK(policyIdAb, hex"", stranger, "seal");
+        store.applyActionsZK(policyIdAb, hex"", stranger, "seal", false);
         // unknown policyId reverts
         vm.expectRevert("unknown policy");
-        store.applyActionsZK(bytes32(uint256(0x99)), hex"", stranger, "seal");
+        store.applyActionsZK(bytes32(uint256(0x99)), hex"", stranger, "seal", false);
     }
 
     function test_setFundingCaps_owner_only() public {

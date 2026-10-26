@@ -3,6 +3,7 @@ pragma solidity ^0.8.13;
 
 import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
+import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 import {Cell} from "../src/Cell.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
@@ -27,6 +28,9 @@ contract ContractSigsTest is Test {
         verifier = new MockRiscZeroVerifier();
         coin = new MockERC20();
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
+        vm.prank(owner);
+        store.setApplyCore(applyCore);
         vm.prank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
         cell = Cell(payable(address(store.newCellProxy(hex"01"))));
@@ -86,6 +90,9 @@ contract ContractSigsTest is Test {
     function test_store_owner_can_be_a_contract() public {
         ContractAdmin admin = new ContractAdmin();
         Store governed = Store(payable(address(new StoreProxy(address(new Store()), address(admin)))));
+        address applyCore = address(new ApplyCore());
+        vm.prank(address(admin));
+        governed.setApplyCore(applyCore);
         admin.setCore(governed, new FundingCore(address(governed)));
         admin.setCaps(governed, 1 ether, 2 ether, 3);
         assertEq(governed.fundingCore().maxPerRequestNative(), 1 ether, "contract admin set caps");

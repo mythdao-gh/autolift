@@ -6,6 +6,7 @@ import {console2} from "forge-std/console2.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 import {FundingCore} from "../src/FundingCore.sol";
+import {ApplyCore} from "../src/ApplyCore.sol";
 import {Store} from "../src/Store.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 
@@ -65,6 +66,9 @@ contract DeployScript is Script {
         // The funding ledger deploys against the proxy address; the owner wires it with
         // setFundingCore (alongside setConfig — Configure.s.sol, owner-signed).
         FundingCore core = new FundingCore(address(proxy));
+        // The ZK-apply path (delegatecall target — EIP-170); the owner wires it with
+        // setApplyCore. Unwired, applyActionsZK fails closed.
+        ApplyCore applyCore = new ApplyCore();
 
         vm.stopBroadcast();
 
@@ -77,7 +81,9 @@ contract DeployScript is Script {
         console2.log("Store implementation", address(implementation));
         console2.log("Store proxy", address(proxy));
         console2.log("FundingCore", address(core));
+        console2.log("ApplyCore", address(applyCore));
         console2.log("owner", owner);
         console2.log("owner must call setFundingCore(fundingCore) before v2 funding requests work");
+        console2.log("owner must call setApplyCore(applyCore) before any applyActionsZK works");
     }
 }

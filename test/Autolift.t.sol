@@ -4,6 +4,8 @@ pragma solidity ^0.8.13;
 import {Test} from "forge-std/Test.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
 import {Store} from "../src/Store.sol";
+import {StoreState} from "../src/StoreState.sol";
+import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
 import {Cell} from "../src/Cell.sol";
 import {CellProxy} from "../src/CellProxy.sol";
@@ -46,6 +48,9 @@ contract AutoliftTest is Test {
         verifier = new MockRiscZeroVerifier();
         dummyOov3 = OptimisticOracleV3Interface(address(uint160(uint256(keccak256("dummy oov3")))));
         store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
+        vm.prank(owner);
+        store.setApplyCore(applyCore);
         vm.prank(owner);
         store.setConfig(verifier, bytes32(uint256(1)), dummyOov3);
         cell = Cell(payable(address(store.newCellProxy(pk))));
@@ -113,12 +118,12 @@ contract AutoliftTest is Test {
 
     function test_requestFunds_increments_counter() public {
         vm.expectEmit(true, true, true, true, address(store));
-        emit Store.FundsRequested(cell, "funds", 0);
+        emit StoreState.FundsRequested(cell, "funds", 0);
         vm.prank(address(cell));
         cell.requestFunds("funds");
 
         vm.expectEmit(true, true, true, true, address(store));
-        emit Store.FundsRequested(cell, "more", 1);
+        emit StoreState.FundsRequested(cell, "more", 1);
         vm.prank(address(cell));
         cell.requestFunds("more");
     }

@@ -12,49 +12,41 @@ import {Cell} from "./Cell.sol";
 import {CellProxy} from "./CellProxy.sol";
 import {FundsDataV2} from "./FundsDataV2.sol";
 import {FundingCore} from "./FundingCore.sol";
+import {StoreState} from "./StoreState.sol";
+import {ApplyCore} from "./ApplyCore.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 
-contract Store is IBeacon, Initializable, OwnableUpgradeable{
+contract Store is IBeacon, StoreState{
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
         _disableInitializers();
     }
-    struct Request{
-        bytes fundsData;
-        Cell cell;
-    }
-    struct Id{
-        bytes32 id;
-        address coinOwner;
-    }
-    mapping(uint248 => uint256) sigs;
-    mapping(bytes32 => Request) requests;
-    mapping(Cell => bytes) cellPubKeys;
-    IRiscZeroVerifier verifier;
-    bytes32 imageId;
-    uint64 public requestCounter;
-    OptimisticOracleV3Interface oov3;
-    mapping(bytes32 => Id) stmtsToIds;
-    event FundsRequested(Cell cell,bytes fundsData,uint64 ctr);
 
     // ---- Context funding (P7) — the ledger lives in FundingCore (the Store + core
     // both stay under EIP-170's 24 KiB that way; the core is created in _initialize). ----
 
-    event FundsAdvanced(bytes32 indexed id, Cell indexed cell, uint256 advance, address coin, uint256 refund, uint256 reward, uint64 expiry);
-    event FundsSettled(bytes32 indexed id, address coin, uint256 paidOut);
-    event FundsSwept(bytes32 indexed id, uint256 recovered);
     event FundsCapsSet(uint128 maxPerRequestNative, uint128 maxPerCellOpenNative, uint128 maxPayoutPerRequest);
     event PolicyRegistered(bytes32 indexed policyId, bytes32 imageId);
     event PolicyRevoked(bytes32 indexed policyId);
 
 
-    Cell prototypeCell;
     event ConfigSet(IRiscZeroVerifier verifier, bytes32 imageId, OptimisticOracleV3Interface oov3);
     /// @notice The context-funding ledger (deployed separately — `new` here would
     /// embed its creation code in the Store, blowing the 24 KiB limit; the Cell
     /// prototype is embedded because the Store is the beacon).
-    FundingCore public fundingCore;
+    /// @notice Steel chain-config id lives on the FundingCore (EIP-170); 0 disables
+    /// Steel mode (fail-closed default; zeroing it re-forces on-chain checks).
+    event SteelConfigSet(bytes32 configId);
+    function setSteelConfigId(bytes32 configId) external onlyOwner{
+        fundingCore.setSteelConfigId(configId);
+        emit SteelConfigSet(configId);
+    }
+    /// @notice Wire the delegatecall apply core (the ZK-apply path lives there — the
+    /// Store is at EIP-170's edge). Fail-closed until set.
+    function setApplyCore(address core) external onlyOwner{
+        applyCore = core;
+    }
     function _initialize(address owner) external initializer{
         __Ownable_init(owner);
         prototypeCell = new Cell();
@@ -103,9 +95,6 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
     }
     function sig(uint256 i) external view returns (bool){
         return sigs[uint248(i >> 8)] >> (i & 255) & 1 == 1;
-    }
-    function mintSig(uint256 i) internal{
-        sigs[uint248(i >> 8)] |= (1 << (i & 255));
     }
     /// @notice Calldata (not memory) so the v2 envelope decodes zero-copy via
     /// FundsDataV2; the Cell passes its calldata through unchanged.
@@ -171,120 +160,6 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
             stmtsToIds[keccak256(stmt)].coinOwner = coinOwner;
         }
     }
-    function applyActions(bytes calldata actions, address coinOwner) internal{
-        uint256 i = 0;
-        while(i < actions.length){
-            uint8 op = uint8(actions[i]);
-            i ++;
-            if(op == 0x0){
-                mintSig(uint256(bytes32(actions[i:i + 32])));
-                i += 32;
-                continue;
-            }
-            if(op == 0x1 || op == 0x3){
-                Cell cell;
-                bytes32 reqId;
-                bool hasReq;
-                if(op == 0x1){
-                    reqId = bytes32(actions[i:i + 32]);
-                    hasReq = true;
-                    Request storage req = requests[reqId];
-                    i += 32;
-                    require(keccak256(req.fundsData) == bytes32(actions[i:i + 32]));
-                    i += 32;
-                    cell = req.cell;
-                }else if(op == 0x3){
-                    cell = Cell(payable(address(bytes20(actions[i:i+20]))));
-                    i += 20;
-                }
-                op = uint8(actions[i]);
-                i++;
-                if(op == 0x0){
-                    IERC20 coin = IERC20(address(bytes20(actions[i:i + 20])));
-                    i += 20;
-                    uint256 amount = uint256(bytes32(actions[i:i+32]));
-                    i += 32;
-                    require(coin.transferFrom(coinOwner,address(cell),amount));
-                    continue;
-                }
-                if(op == 0x1){
-                    address target = address(bytes20(actions[i:i + 20]));
-                    i += 20;
-                    uint256 j = uint256(uint32(bytes4(actions[i:i+4])));
-                    i += 4;
-                    bytes memory result = cell.compelledCall(target,actions[i:i+j]);
-                    i += j;
-                    op = uint8(actions[i]);
-                    i++;
-                    if(op == 0x0){
-                        continue;
-                    }
-                    if(op == 0x1){
-                        bytes32 hash = bytes32(actions[i:i+32]);
-                        i += 32;
-                        require(keccak256(result) == hash);
-                        continue;
-                    }
-                    revert("unknown compelled result op");
-                }
-                if(op == 0x2){
-                    bytes32 key = bytes32(actions[i:i + 32]);
-                    i += 32;
-                    require(keccak256(cellPubKeys[cell]) == key);
-                    continue;
-                }
-                if(op == 0x3){
-                    bytes32 hash = bytes32(actions[i:i+32]);
-                    i += 32;
-                    bytes32 assertionId = stmtsToIds[hash].id;
-                    OptimisticOracleV3Interface.Assertion memory assertion = oov3.getAssertion(assertionId);
-                    // Idempotent settle (canonical OOV3's settle reverts on already-
-                    // settled assertions): a settled statement just requires the stored
-                    // result; the bond/fee flows happen once, at settlement.
-                    if(assertion.settled){
-                        require(oov3.getAssertionResult(assertionId));
-                        continue;
-                    }
-                    require(oov3.settleAndGetAssertionResult(assertionId));
-                    uint256 fee = assertion.bond >> 5;
-                    cell.compelledTransfer(assertion.currency, fee);
-                    require(assertion.currency.transfer(stmtsToIds[hash].coinOwner, assertion.bond + fee));
-                    continue;
-                }
-                // Settle (op 0x1 sub-op 0x4): pays the funding refund+reward in the
-                // policy's coin from the Store's holdings, atomically with the proven
-                // effects (plan §4.3). Amounts must equal the recorded obligation — the
-                // on-chain half of "policy in ZK" (§2.4).
-                if(op == 0x4){
-                    require(hasReq, "settle needs request");
-                    address payoutCoin = address(bytes20(actions[i:i + 20]));
-                    i += 20;
-                    uint128 refund_ = uint128(bytes16(actions[i:i + 16]));
-                    i += 16;
-                    uint128 reward_ = uint128(bytes16(actions[i:i + 16]));
-                    i += 16;
-                    (Cell target, uint256 payout) = fundingCore.settle(reqId, payoutCoin, refund_, reward_);
-                    require(IERC20(payoutCoin).transfer(address(target), payout));
-                    emit FundsSettled(reqId, payoutCoin, payout);
-                    continue;
-                }
-                revert("unknown sub-op");
-            }
-            if(op == 0x2){
-                address addr = address(bytes20(actions[i:i+20]));
-                i += 20;
-                bytes32 hash = bytes32(actions[i:i+32]);
-                i += 32;
-                uint256 j = uint256(uint32(bytes4(actions[i:i+4])));
-                i += 4;
-                require(SignatureChecker.isValidSignatureNow(addr,hash,bytes(actions[i:i + j])));
-                i += j;
-                continue;
-            }
-           
-            revert("unknown op");
-        }
-    }
     /// @notice Permissionless sweep of an expired funding obligation (plan §4.3):
     /// recovers the unspent advance (capped at the advance; shortfall absorbed) via a
     /// compelled native transfer, and releases the reservations. First-wins with the
@@ -302,16 +177,35 @@ contract Store is IBeacon, Initializable, OwnableUpgradeable{
         }
         emit FundsSwept(id, recovered);
     }
+    /// @notice Legacy entry: no Steel commitment — all checks run on-chain.
+    /// @notice Legacy entry: no Steel commitment — all checks run on-chain.
     function applyActionsZK(bytes calldata actions, address coinOwner, bytes calldata proof) external{
-        verifier.verify(proof,imageId,sha256(abi.encodePacked(actions)));
-        applyActions(actions,coinOwner);
+        _viaCore(imageId, actions, coinOwner, proof, false);
     }
-    /// @notice Policy-aware overload: the proof is verified against the policy's
-    /// registered guest image (plan §2.4 — the guest program is the policy engine).
-    function applyActionsZK(bytes32 policyId, bytes calldata actions, address coinOwner, bytes calldata proof) external{
+    /// @notice Full entry (plan §2.4 + Steel migration): the proof is verified against
+    /// the policy's registered guest image (0 = the default imageId). With steel=true
+    /// the journal is the actions stream with a 96-byte Steel commitment appended; the
+    /// commitment is validated (recent block-hash claim under the configured chain
+    /// config) and the pure view checks (CheckSig, CheckUserPubKey) are skipped
+    /// on-chain — the guest verified them against the committed block. With steel=false
+    /// the journal IS the actions stream and every check runs on-chain — the fallback
+    /// stays live (and is re-forced by zeroing the core's steelConfigId).
+    function applyActionsZK(bytes32 policyId, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external{
         bytes32 img = policyId == bytes32(0) ? imageId : fundingCore.policyImages(policyId);
         require(img != bytes32(0), "unknown policy");
-        verifier.verify(proof,img,sha256(abi.encodePacked(actions)));
-        applyActions(actions,coinOwner);
+        _viaCore(img, journal, coinOwner, proof, steel);
+    }
+    /// @dev The ZK-apply path runs in ApplyCore under delegatecall (EIP-170 — the
+    /// actions interpreter does not fit in the Store alongside the funding surface).
+    function _viaCore(bytes32 img, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) internal{
+        address core = applyCore;
+        // Fail closed: delegatecall to an unset address would succeed vacuously.
+        require(core != address(0), "apply core not configured");
+        (bool ok, bytes memory ret) = core.delegatecall(
+            abi.encodeWithSelector(ApplyCore.applyZK.selector, img, journal, coinOwner, proof, steel)
+        );
+        if(!ok){
+            assembly { revert(add(ret, 32), mload(ret)) }
+        }
     }
 }
