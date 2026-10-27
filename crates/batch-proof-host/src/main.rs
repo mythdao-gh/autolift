@@ -16,6 +16,13 @@
 //!   steel-config-id --chain-id N --spec cancun|prague
 //!                             — prints the Steel chain-config digest (the value
 //!                               Store.setSteelConfigId takes).
+//!   serve --port N [--rpc URL] [--prove]
+//!                             — the remote prover: POST /prove with a batch of ops
+//!                               (the encode JSON format) → one guest execution (many
+//!                               users' requests, one VM call) → the journal hex.
+//!                               With --rpc, a Steel declaration is built from the
+//!                               ops' accumulated view checks… the caller passes
+//!                               steel.json content as the "steel" field instead.
 //!
 //! The journal is what `Store.applyActionsZK(policyId, actions, coinOwner, seal)`
 //! consumes: `sha256(journal)` is the verified journal digest, and the seal is the
@@ -70,6 +77,19 @@ fn encode_input(input: &str, output: &str) {
     let arr = json.as_array().expect("input json must be a list of ops");
     let mut ops = Vec::new();
     for item in arr {
+        ops.push(op_from_json(item));
+    }
+    let words = risc0_zkvm::serde::to_vec(&ops).expect("serialize failed");
+    let mut bytes = Vec::with_capacity(words.len() * 4);
+    for w in words {
+        bytes.extend(w.to_le_bytes());
+    }
+    std::fs::write(output, bytes).expect("output unwritable");
+    println!("wrote {} ops to {output}", ops.len());
+}
+
+fn op_from_json(item: &serde_json::Value) -> InputOp {
+    {
         let op = match item["op"].as_str().expect("op field") {
             "sigHash" => InputOp::SigHash {
                 user: unhex(item["user"].as_str().unwrap()).try_into().unwrap(),
@@ -111,15 +131,8 @@ fn encode_input(input: &str, output: &str) {
             },
             other => panic!("unknown op {other}"),
         };
-        ops.push(op);
+        op
     }
-    let words = risc0_zkvm::serde::to_vec(&ops).expect("serialize failed");
-    let mut bytes = Vec::with_capacity(words.len() * 4);
-    for w in words {
-        bytes.extend(w.to_le_bytes());
-    }
-    std::fs::write(output, bytes).expect("output unwritable");
-    println!("wrote {} ops to {output}", ops.len());
 }
 
 fn cred_from(v: &serde_json::Value) -> statement_v2::io::PasskeyCredential {
@@ -148,6 +161,10 @@ fn steel_decl_from_json(path: &str) -> statement_v2::io::SteelViews {
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).expect("steel json unreadable"))
             .expect("bad steel json");
+    steel_decl_from_value(&json)
+}
+
+fn steel_decl_from_value(json: &serde_json::Value) -> statement_v2::io::SteelViews {
     let spec = json["spec"].as_str().expect("spec");
     statement_v2::io::SteelViews {
         chain_id: json["chainId"].as_u64().expect("chainId"),
@@ -238,10 +255,119 @@ async fn steel_env_input(
     env.into_input().await.expect("steel input failed")
 }
 
+/// `serve`: the remote prover. POST /prove with
+/// {"ops": [<encode op objects>], "steel": <steel.json object>} and get
+/// {"journal": "0x…"} — one guest execution per batch (many users, one VM call;
+/// with --prove, one real receipt). Keep it behind a trusted listener — proving is
+/// expensive and the ops carry user data.
+fn serve(port: u16, rpc: Option<String>, prove: bool) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind failed");
+    eprintln!("batch-proof-host serving on 127.0.0.1:{port}");
+    let rpc = std::sync::Arc::new(rpc);
+    for stream in listener.incoming() {
+        let mut stream = stream.expect("accept");
+        let rpc = rpc.clone();
+        std::thread::spawn(move || {
+            // Read the header block, then exactly content-length body bytes (the
+            // client keeps the connection open — read_to_end would deadlock).
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let mut body_start = None;
+            let mut content_length = 0usize;
+            loop {
+                let n = stream.read(&mut chunk).expect("read");
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if body_start.is_none() {
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                        for line in head.split("\r\n") {
+                            if let Some(v) = line.strip_prefix("content-length:") {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        body_start = Some(pos + 4);
+                    }
+                }
+                if let Some(start) = body_start {
+                    if buf.len() >= start + content_length {
+                        break;
+                    }
+                }
+            }
+            let text = String::from_utf8_lossy(&buf);
+            let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
+            let mut respond = |code: &str, json: String| {
+                let out = format!(
+                    "HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{json}",
+                    json.len()
+                );
+                stream.write_all(out.as_bytes()).ok();
+            };
+            let run = (|| -> Result<String, String> {
+                let json: serde_json::Value =
+                    serde_json::from_str(body).map_err(|e| format!("bad json: {e}"))?;
+                // Reuse encode's op mapping by running the JSON through it.
+                let ops_json = json["ops"].clone();
+                let mut ops: Vec<InputOp> = Vec::new();
+                for item in ops_json.as_array().ok_or("ops must be a list")? {
+                    ops.push(op_from_json(item));
+                }
+                let mut builder = ExecutorEnv::builder();
+                if let Some(steel) = json.get("steel") {
+                    let rpc = rpc.as_ref().clone().ok_or("steel requested but no --rpc")?;
+                    let decl = steel_decl_from_value(steel);
+                    let input = tokio::runtime::Runtime::new()
+                        .unwrap()
+                        .block_on(steel_env_input(&decl, &rpc));
+                    ops.push(InputOp::SteelViews(decl));
+                    builder.write(&(ops.len() as u32)).unwrap();
+                    for op in &ops {
+                        builder.write(op).unwrap();
+                    }
+                    builder.write(&input).unwrap();
+                } else {
+                    builder.write(&(ops.len() as u32)).unwrap();
+                    for op in &ops {
+                        builder.write(op).unwrap();
+                    }
+                }
+                let env = builder.build().map_err(|e| e.to_string())?;
+                let elf = guest_elf();
+                if prove {
+                    let receipt = default_prover()
+                        .prove_with_opts(env, elf, &ProverOpts::default())
+                        .map_err(|e| e.to_string())?
+                        .receipt;
+                    Ok(format!("0x{}", hex::encode(&receipt.journal.bytes)))
+                } else {
+                    let session = default_executor()
+                        .execute(env, elf)
+                        .map_err(|e| e.to_string())?;
+                    Ok(format!("0x{}", hex::encode(&session.journal.bytes)))
+                }
+            })();
+            match run {
+                Ok(journal) => respond("200 OK", format!("{{\"journal\": \"{journal}\"}}")),
+                Err(e) => respond("400 Bad Request", format!("{{\"error\": \"{}\"}}", e.replace('"', "'"))),
+            }
+        });
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("image-id") => println!("{}", image_id_hex()),
+        Some("serve") => {
+            let port: u16 = flag_value(&args, "--port").parse().expect("port");
+            let rpc = flag_value_opt(&args, "--rpc");
+            let prove = args.iter().any(|a| a == "--prove");
+            serve(port, rpc, prove);
+        }
         Some("policy-root") => {
             // policy-root <policies.json> — JSON: [{"policy_id":"0x…","data":"0x…"},…]
             // Prints each leaf and the Merkle root (sorted-pair tree over leaves).

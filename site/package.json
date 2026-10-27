@@ -1,0 +1,19 @@
+{
+  "name": "@autolift/site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AutoLift dapp: context-funded transactions through any wallitify-compatible wallet (EIP-1193) — passkey ceremonies, funding envelope, remote prover seam.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "ethers": "^6.17.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vite": "8.3.4"
+  }
+}
