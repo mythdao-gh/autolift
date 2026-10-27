@@ -178,32 +178,33 @@ contract Store is IBeacon, StoreState{
         emit FundsSwept(id, recovered);
     }
     /// @notice Legacy entry: no Steel commitment — all checks run on-chain.
-    /// @notice Legacy entry: no Steel commitment — all checks run on-chain.
+    /// @notice Legacy entry: raw actions stream (v1 flows) — all checks on-chain.
     function applyActionsZK(bytes calldata actions, address coinOwner, bytes calldata proof) external{
-        _viaCore(bytes32(0), actions, coinOwner, proof, false);
+        _viaCore(actions, coinOwner, proof, false, false);
     }
-    /// @notice Full entry (plan §2.4 + Steel migration): the proof is verified against
-    /// the policy's registered guest image (0 = the default imageId). With steel=true
-    /// the journal is the actions stream with a 96-byte Steel commitment appended; the
-    /// commitment is validated (recent block-hash claim under the configured chain
-    /// config) and the pure view checks (CheckSig, CheckUserPubKey) are skipped
-    /// on-chain — the guest verified them against the committed block. With steel=false
-    /// the journal IS the actions stream and every check runs on-chain — the fallback
-    /// stays live (and is re-forced by zeroing the core's steelConfigId).
-    function applyActionsZK(bytes32 policyId, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external{
-        _viaCore(policyId, journal, coinOwner, proof, steel);
+    /// @notice Batch entry (plan §2.4 revision): the journal is
+    /// "ALB1" ‖ u16be count ‖ (policyId ‖ Merkle root)[count] ‖ actions, optionally
+    /// followed by a 96-byte Steel commitment (steel=true). One proof settles many
+    /// users' requests; each policy pair must be registered; with a valid Steel
+    /// commitment the pure view checks (CheckSig, CheckUserPubKey) were verified
+    /// in-guest and are skipped on-chain — the fallback stays live with steel=false
+    /// (and is re-forced by zeroing the core's steelConfigId).
+    function applyActionsZK(bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external{
+        _viaCore(journal, coinOwner, proof, steel, true);
     }
-    /// @dev The ZK-apply path runs in ApplyCore under delegatecall (EIP-170 — the
-    /// actions interpreter does not fit in the Store alongside the funding surface).
-    function _viaCore(bytes32 policyId, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) internal{
+    function _viaCore(bytes calldata journal, address coinOwner, bytes calldata proof, bool steel, bool batch) internal{
         address core = applyCore;
         // Fail closed: delegatecall to an unset address would succeed vacuously.
         require(core != address(0), "apply core not configured");
         (bool ok, bytes memory ret) = core.delegatecall(
-            abi.encodeWithSelector(ApplyCore.applyZK.selector, policyId, journal, coinOwner, proof, steel)
+            batch
+                ? abi.encodeWithSelector(ApplyCore.applyZK.selector, journal, coinOwner, proof, steel)
+                : abi.encodeWithSelector(ApplyCore.applyZKLegacy.selector, journal, coinOwner, proof)
         );
         if(!ok){
             assembly { revert(add(ret, 32), mload(ret)) }
         }
     }
+    /// @dev The ZK-apply path runs in ApplyCore under delegatecall (EIP-170 — the
+    /// actions interpreter does not fit in the Store alongside the funding surface).
 }

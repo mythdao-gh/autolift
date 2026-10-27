@@ -161,8 +161,11 @@ fn main() {
     // Policy-in-data (plan §2.4 revision): the policy document arrives as input data,
     // Merkle-proven to a root registered on-chain; the root is committed as the
     // journal's 32-byte prefix (before any actions) so one image serves all policies.
-    let mut policy_doc: Option<([u8; 32], statement_v2::PolicyDoc)> = None;
-    let mut op_index: u32 = 0;
+    // Policy-in-data becomes BATCHED policies: attestations (front of the input) each
+    // bind a policyId to a Merkle-proven root; the journal carries them as a header
+    // ("ALB1" ‖ u16be count ‖ (policyId ‖ root)*) before the actions, so one proof —
+    // and one on-chain verification — settles many users' requests in one call.
+    let mut attested: Vec<([u8; 32], [u8; 32], statement_v2::PolicyDoc)> = Vec::new();
     // VerifyStmt dedup across the whole action stream (canonical OOV3 settles are not
     // idempotent at the statement level; plan §3.4.4).
     let mut seen_stmts: BTreeSet<[u8; 32]> = BTreeSet::new();
@@ -177,10 +180,58 @@ fn main() {
             }
         };
     }
-    for _ in 0u32..env::read() {
-        let this_op = op_index;
-        op_index += 1;
-        match env::read::<InputOp>() {
+    let op_count: u32 = env::read();
+    let mut ops: Vec<InputOp> = Vec::with_capacity(op_count as usize);
+    for _ in 0..op_count {
+        ops.push(env::read::<InputOp>());
+    }
+    // Header pass: collect the policy attestations (they must precede every
+    // action-committing op), then commit the batch header before any actions.
+    let has_v2 = ops
+        .iter()
+        .any(|op| matches!(op, InputOp::RespondV2 { .. } | InputOp::PolicyAttestation { .. }));
+    if has_v2 {
+        let mut seen: BTreeSet<[u8; 32]> = BTreeSet::new();
+        for (i, op) in ops.iter().enumerate() {
+            if let InputOp::PolicyAttestation {
+                policy_id,
+                data,
+                proof,
+                index,
+            } = op
+            {
+                let leaf = statement_v2::policy_leaf(policy_id, data);
+                let root = statement_v2::merkle_root(leaf, proof, *index);
+                let doc = statement_v2::decode_policy(data).expect("bad policy doc");
+                if seen.insert(*policy_id) {
+                    attested.push((*policy_id, root, doc));
+                }
+            } else if matches!(
+                op,
+                InputOp::Respond { .. } | InputOp::RespondV2 { .. } | InputOp::SigHash { .. }
+            ) && !matches!(op, InputOp::SteelViews(_))
+            {
+                // First action-committing op: attestations must not appear after it.
+                for later in ops.iter().skip(i + 1) {
+                    assert!(
+                        !matches!(later, InputOp::PolicyAttestation { .. }),
+                        "policy attestation must precede all action ops"
+                    );
+                }
+                break;
+            }
+        }
+        let mut header: Vec<u8> = Vec::with_capacity(6 + attested.len() * 64);
+        header.extend(b"ALB1");
+        header.extend((attested.len() as u16).to_be_bytes());
+        for (policy_id, root, _) in &attested {
+            header.extend(*policy_id);
+            header.extend(*root);
+        }
+        env::commit_slice(&header);
+    }
+    for op in ops {
+        match op {
             InputOp::SigHash {
                 user,
                 data,
@@ -463,12 +514,11 @@ fn main() {
                 // envelope's policyId must match the attestation); without one, only
                 // the legacy policy-zero rule applies and the envelope's policyId must
                 // be 0 (the Store requires a registered root for non-zero ids).
-                match &policy_doc {
-                    Some((policy_id, doc)) => {
-                        assert_eq!(
-                            &parsed.policy.policy_id, policy_id,
-                            "policy: envelope policyId != attested policyId"
-                        );
+                let attestation = attested
+                    .iter()
+                    .find(|(policy_id, _, _)| policy_id == &parsed.policy.policy_id);
+                match attestation {
+                    Some((_, _, doc)) => {
                         statement_v2::enforce_policy(doc, &parsed.policy, claims_valid, kinds_present)
                             .expect("policy enforcement failed");
                     }
@@ -495,22 +545,8 @@ fn main() {
                 // User-declared effect ops (extension-built, id/funds-data-hash bound):
                 env::commit_slice(&parsed.ops);
             }
-            InputOp::PolicyAttestation {
-                policy_id,
-                data,
-                proof,
-                index,
-            } => {
-                assert!(this_op == 0, "policy attestation must be the first op");
-                let leaf = statement_v2::policy_leaf(&policy_id, &data);
-                let root = statement_v2::merkle_root(leaf, &proof, index);
-                // Journal prefix: the root precedes all actions; the Store checks it
-                // against the registered root for the policyId.
-                env::commit_slice(&root);
-                policy_doc = Some((
-                    policy_id,
-                    statement_v2::decode_policy(&data).expect("bad policy doc"),
-                ));
+            InputOp::PolicyAttestation { .. } => {
+                // Handled in the header pass above (committed before all actions).
             }
             InputOp::SteelViews(decl) => {
                 steel_decl = Some(decl);

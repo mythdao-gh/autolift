@@ -20,25 +20,36 @@ contract ApplyCore is StoreState {
     /// on-chain re-checks are skipped. With steel=false the journal IS the actions
     /// stream and every check runs on-chain — the fallback stays live (and is
     /// re-forced by zeroing the FundingCore's steelConfigId).
-    function applyZK(bytes32 policyId, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external {
-        bytes calldata actions = journal;
+    /// @notice Legacy v1 entry: the journal IS the raw actions stream; all checks
+    /// run on-chain (no policy header, no Steel).
+    function applyZKLegacy(bytes calldata actions, address coinOwner, bytes calldata proof) external {
+        verifier.verify(proof, imageId, sha256(abi.encodePacked(actions)));
+        applyActions(actions, coinOwner, false);
+    }
+
+    /// @notice Batch apply: one proof settles many users' requests. The journal is
+    /// "ALB1" ‖ u16be count ‖ (policyId ‖ Merkle root)[count] ‖ actions, optionally
+    /// followed by a 96-byte Steel commitment. Each (policyId, root) pair must be
+    /// registered (the guest Merkle-proved the policy document against the root); the
+    /// proof verifies against the single imageId over the whole journal.
+    function applyZK(bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external {
+        bytes calldata body = journal;
         if(steel){
             require(journal.length >= 96, "no steel commitment");
             fundingCore.checkSteelCommit(journal[journal.length - 96:]);
-            actions = actions[0:actions.length - 96];
+            body = journal[0:journal.length - 96];
         }
-        // Policy-in-data (plan §2.4 revision): the guest commits the Merkle root it
-        // proved the policy against as the journal's 32-byte prefix; the policyId maps
-        // to the registered root here. All policies verify against the ONE imageId
-        // (the guest version); policyId 0 is the legacy no-policy path (no prefix).
-        if(policyId != bytes32(0)){
-            require(actions.length >= 32, "no policy root");
-            bytes32 root = bytes32(actions[0:32]);
+        require(body.length >= 6 && bytes4(body[0:4]) == bytes4("ALB1"), "not a batch journal");
+        uint256 count = uint256(uint16(bytes2(body[4:6])));
+        uint256 off = 6;
+        for(uint256 i; i < count; i++){
+            bytes32 policyId = bytes32(body[off:off + 32]);
+            bytes32 root = bytes32(body[off + 32:off + 64]);
+            off += 64;
             require(root != bytes32(0) && fundingCore.policyRoots(policyId) == root, "unknown policy root");
-            actions = actions[32:];
         }
         verifier.verify(proof, imageId, sha256(abi.encodePacked(journal)));
-        applyActions(actions, coinOwner, steel);
+        applyActions(body[off:], coinOwner, steel);
     }
 
     function mintSig(uint256 i) internal{

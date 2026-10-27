@@ -68,6 +68,36 @@ contract SettlementTest is Test {
         );
     }
 
+    // ── Batched proofs (one proof, many users) ─────────────────────────────
+
+    /// Two users' settles in ONE journal/proof — the batch path amortizes the
+    /// verifier call across every request in the batch (the remote-prover design).
+    function test_batch_settles_two_users_one_proof() public {
+        Cell cell2 = Cell(payable(address(store.newCellProxy(hex"02"))));
+        vm.prank(address(cell));
+        store.requestFunds(cell, fundsDataBasic);
+        vm.prank(address(cell2));
+        store.requestFunds(cell2, fundsDataBasic);
+        bytes32 id1 = keccak256(abi.encodePacked(address(cell), uint64(7), fundsDataBasic));
+        bytes32 id2 = keccak256(abi.encodePacked(address(cell2), uint64(7), fundsDataBasic));
+        bytes memory journal = bytes.concat(
+            "ALB1", bytes2(uint16(1)), policyIdAb, bytes32(uint256(2)),
+            settleActions(id1),
+            settleActions(id2)
+        );
+        // Exactly one proof verification covers the whole batch.
+        vm.expectCall(
+            address(verifier),
+            abi.encodeCall(verifier.verify, (bytes("seal"), bytes32(uint256(1)), sha256(journal))),
+            1
+        );
+        store.applyActionsZK(journal, coinOwner, "seal", false);
+        assertEq(coin.balanceOf(address(cell)), 1500, "user 1 paid");
+        assertEq(coin.balanceOf(address(cell2)), 1500, "user 2 paid");
+        assertEq(store.fundingCore().obligationOf(id1).status, 1, "user 1 settled");
+        assertEq(store.fundingCore().obligationOf(id2).status, 1, "user 2 settled");
+    }
+
     // ── Settle sub-op ───────────────────────────────────────────────────────
 
     function test_settle_pays_refund_and_reward_from_store() public {

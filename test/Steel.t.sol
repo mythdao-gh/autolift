@@ -43,6 +43,10 @@ contract SteelTest is Test {
 
     /// journal = actions ‖ steelCommit (96B). Actions: a CheckSig op with a garbage
     /// signature — passes with steel (in-guest verified), reverts without.
+    function header() internal pure returns (bytes memory) {
+        return bytes.concat("ALB1", bytes2(uint16(0)));
+    }
+
     function badSigActions() internal pure returns (bytes memory) {
         return bytes.concat(
             hex"02", // CheckSig
@@ -55,47 +59,47 @@ contract SteelTest is Test {
 
     function test_steel_skips_onchain_checksig() public {
         bytes memory commit = steelCommit(99);
-        bytes memory journal = bytes.concat(badSigActions(), commit);
+        bytes memory journal = bytes.concat(header(), badSigActions(), commit);
         // Fallback path: the bad signature fails on-chain.
         vm.expectRevert();
-        store.applyActionsZK(bytes32(0), journal, coinOwner, "seal", false);
+        store.applyActionsZK(journal, coinOwner, "seal", false);
         // Steel path: the commitment validates; the on-chain check is skipped.
-        store.applyActionsZK(bytes32(0), journal, coinOwner, "seal", true);
+        store.applyActionsZK(journal, coinOwner, "seal", true);
     }
 
     function test_steel_commit_digest_binding() public {
         bytes memory commit = steelCommit(99);
-        bytes memory journal = bytes.concat(badSigActions(), commit);
+        bytes memory journal = bytes.concat(header(), badSigActions(), commit);
         // The proof digest covers the FULL journal (actions ‖ commitment).
         vm.expectCall(
             address(verifier),
             abi.encodeCall(verifier.verify, ("seal", bytes32(uint256(1)), sha256(journal)))
         );
-        store.applyActionsZK(bytes32(0), journal, coinOwner, "seal", true);
+        store.applyActionsZK(journal, coinOwner, "seal", true);
     }
 
     function test_steel_commitment_validation() public {
-        bytes memory journal = bytes.concat(badSigActions(), steelCommit(99));
+        bytes memory journal = bytes.concat(header(), badSigActions(), steelCommit(99));
         // Stale/forged digest.
-        bytes memory bad = bytes.concat(badSigActions(), abi.encode(uint256(99), bytes32(uint256(1)), CFG));
+        bytes memory bad = bytes.concat(header(), badSigActions(), abi.encode(uint256(99), bytes32(uint256(1)), CFG));
         vm.expectRevert("stale steel commitment");
-        store.applyActionsZK(bytes32(0), bad, coinOwner, "seal", true);
+        store.applyActionsZK(bad, coinOwner, "seal", true);
         // Wrong chain config id.
-        bad = bytes.concat(badSigActions(), abi.encode(uint256(99), blockhash(99), bytes32(uint256(0xBAD))));
+        bad = bytes.concat(header(), badSigActions(), abi.encode(uint256(99), blockhash(99), bytes32(uint256(0xBAD))));
         vm.expectRevert("steel config mismatch");
-        store.applyActionsZK(bytes32(0), bad, coinOwner, "seal", true);
+        store.applyActionsZK(bad, coinOwner, "seal", true);
         // Non-block claim (version != 0).
-        bad = bytes.concat(badSigActions(), abi.encode((uint256(1) << 240) | 99, blockhash(99), CFG));
+        bad = bytes.concat(header(), badSigActions(), abi.encode((uint256(1) << 240) | 99, blockhash(99), CFG));
         vm.expectRevert("not a block commitment");
-        store.applyActionsZK(bytes32(0), bad, coinOwner, "seal", true);
+        store.applyActionsZK(bad, coinOwner, "seal", true);
         // Kill switch: zeroing the config id re-forces the on-chain fallback.
         vm.prank(owner);
         store.setSteelConfigId(bytes32(0));
         vm.expectRevert("steel config mismatch");
-        store.applyActionsZK(bytes32(0), journal, coinOwner, "seal", true);
+        store.applyActionsZK(journal, coinOwner, "seal", true);
         // steel=true without a 96-byte tail.
         vm.expectRevert("no steel commitment");
-        store.applyActionsZK(bytes32(0), badSigActions(), coinOwner, "seal", true);
+        store.applyActionsZK(badSigActions(), coinOwner, "seal", true);
     }
 
     /// CheckUserPubKey (request-bound sub-op 0x2): skipped under steel, enforced in
@@ -113,12 +117,12 @@ contract SteelTest is Test {
             hex"02", // CheckUserPubKey
             bytes32(uint256(0xDEAD)) // wrong key
         );
-        bytes memory journal = bytes.concat(actions, steelCommit(99));
+        bytes memory journal = bytes.concat(header(), actions, steelCommit(99));
         // Fallback: the wrong key fails on-chain.
         vm.expectRevert();
-        store.applyActionsZK(bytes32(0), actions, coinOwner, "seal", false);
+        store.applyActionsZK(bytes.concat(header(), actions), coinOwner, "seal", false);
         // Steel: in-guest verified; on-chain check skipped.
-        store.applyActionsZK(bytes32(0), journal, coinOwner, "seal", true);
+        store.applyActionsZK(journal, coinOwner, "seal", true);
     }
 
     function test_setSteelConfigId_only_owner() public {
