@@ -89,6 +89,15 @@ pub mod io {
         /// Steel view-check declarations (plan §3.6). The Steel env input follows the
         /// op stream as a separate typed read.
         SteelViews(SteelViews),
+        /// Policy attestation (policy-in-data): the policy document + Merkle proof
+        /// against the registered root. Must be the FIRST op — the guest commits the
+        /// root as the journal's 32-byte prefix before any actions.
+        PolicyAttestation {
+            policy_id: [u8; 32],
+            data: Vec<u8>,
+            proof: Vec<[u8; 32]>,
+            index: u64,
+        },
     }
 }
 
@@ -457,6 +466,90 @@ pub fn eval_text_checks(content: &[u8], checks: &[TextCheck]) -> bool {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Policy documents (policy-in-data, plan §2.4 revision: ONE image per version)
+// ---------------------------------------------------------------------------
+
+/// A policy document: 50 bytes, big-endian. The policy is guest INPUT DATA — it is
+/// Merkle-proven against a root registered on-chain per policyId, so one guest image
+/// serves every policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyDoc {
+    pub max_advance: u128,
+    pub max_refund: u128,
+    pub max_reward: u128,
+    /// Minimum number of claims that must fully verify.
+    pub min_claims: u8,
+    /// Claim kinds that MUST be present: bit (1 << (kind-1)) per ALT2 claim kind.
+    pub require_kinds_mask: u8,
+}
+
+pub fn decode_policy(data: &[u8]) -> Result<PolicyDoc, &'static str> {
+    if data.len() != 50 {
+        return Err("policy doc 50-byte layout");
+    }
+    Ok(PolicyDoc {
+        max_advance: u128::from_be_bytes(data[0..16].try_into().unwrap()),
+        max_refund: u128::from_be_bytes(data[16..32].try_into().unwrap()),
+        max_reward: u128::from_be_bytes(data[32..48].try_into().unwrap()),
+        min_claims: data[48],
+        require_kinds_mask: data[49],
+    })
+}
+
+/// Bit in PolicyDoc.require_kinds_mask for an ALT2 claim kind (1..=4).
+pub fn claim_kind_bit(kind: u8) -> u8 {
+    assert!((1..=4).contains(&kind), "unknown claim kind");
+    1 << (kind - 1)
+}
+
+/// Merkle leaf for a policy: keccak256(policyId ‖ policyData).
+pub fn policy_leaf(policy_id: &[u8; 32], data: &[u8]) -> [u8; 32] {
+    keccak256(&[policy_id, data])
+}
+
+/// Fold a leaf to the root: index bit i (LSB-first) says whether the node is the
+/// right child at level i. No domain separation (documented; the leaves are
+/// fixed-width hashes so second-preimage ambiguity does not apply).
+pub fn merkle_root(leaf: [u8; 32], proof: &[[u8; 32]], index: u64) -> [u8; 32] {
+    let mut node = leaf;
+    for (level, sibling) in proof.iter().enumerate() {
+        node = if (index >> level) & 1 == 1 {
+            keccak256(&[sibling, &node])
+        } else {
+            keccak256(&[&node, sibling])
+        };
+    }
+    node
+}
+
+/// Enforce a policy document against the proven claims and the envelope's declared
+/// amounts. `claims_valid` counts fully-verified claims; `kinds_present` is the mask
+/// of claim kinds that verified.
+pub fn enforce_policy(
+    doc: &PolicyDoc,
+    policy: &Policy,
+    claims_valid: usize,
+    kinds_present: u8,
+) -> Result<(), &'static str> {
+    if policy.advance > doc.max_advance {
+        return Err("policy: advance over cap");
+    }
+    if policy.refund > doc.max_refund {
+        return Err("policy: refund over cap");
+    }
+    if policy.reward > doc.max_reward {
+        return Err("policy: reward over cap");
+    }
+    if claims_valid < doc.min_claims as usize {
+        return Err("policy: not enough claims");
+    }
+    if kinds_present & doc.require_kinds_mask != doc.require_kinds_mask {
+        return Err("policy: required claim kinds missing");
+    }
+    Ok(())
+}
+
 /// Policy-zero (the default imageId's policy): the envelope's declared amounts are
 /// allowed iff at least one claim was fully proven (context present). Richer policies
 /// (e.g. payout = f(extern statement terms)) register as new policyIds (plan §2.4).
@@ -643,5 +736,72 @@ mod tests {
             advance: 1, coin: [0; 20], refund: 7, reward: 3, expiry_seconds: 0,
             policy_id: [0; 32], nonce: 0,
         }).is_none());
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    fn doc_bytes(max_advance: u128, max_refund: u128, max_reward: u128, min_claims: u8, kinds: u8) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend(max_advance.to_be_bytes());
+        v.extend(max_refund.to_be_bytes());
+        v.extend(max_reward.to_be_bytes());
+        v.push(min_claims);
+        v.push(kinds);
+        v
+    }
+
+    #[test]
+    fn policy_doc_roundtrip_and_enforcement() {
+        let data = doc_bytes(10, 20, 30, 1, 0b1001); // text + extern required
+        let doc = decode_policy(&data).unwrap();
+        assert_eq!(doc.max_advance, 10);
+        assert_eq!(doc.max_refund, 20);
+        assert_eq!(doc.max_reward, 30);
+        assert_eq!(doc.min_claims, 1);
+        assert_eq!(doc.require_kinds_mask, 0b1001);
+        assert!(decode_policy(&data[..49]).is_err());
+
+        let policy = Policy {
+            advance: 10, coin: [0; 20], refund: 20, reward: 5,
+            expiry_seconds: 600, policy_id: [0x42; 32], nonce: 1,
+        };
+        // caps pass; kinds mask needs text+extern
+        assert!(enforce_policy(&doc, &policy, 2, 0b1001).is_ok());
+        assert!(enforce_policy(&doc, &policy, 2, 0b0001).is_err()); // extern missing
+        assert!(enforce_policy(&doc, &policy, 0, 0b1001).is_err()); // min claims
+        let over = Policy { advance: 11, ..policy };
+        assert!(enforce_policy(&doc, &over, 2, 0b1001).is_err());
+    }
+
+    #[test]
+    fn merkle_root_matches_index_fold() {
+        let a = [1u8; 32];
+        let b = [2u8; 32];
+        // single leaf
+        assert_eq!(merkle_root(a, &[], 0), a);
+        // two leaves: root = keccak(a‖b); proof for a = [b], index 0; for b = [a], index 1
+        let root = keccak256(&[&a, &b]);
+        assert_eq!(merkle_root(a, &[b], 0), root);
+        assert_eq!(merkle_root(b, &[a], 1), root);
+        // four leaves (perfect tree): leaves a,b,c,d
+        let c = [3u8; 32];
+        let d = [4u8; 32];
+        let ab = keccak256(&[&a, &b]);
+        let cd = keccak256(&[&c, &d]);
+        let root4 = keccak256(&[&ab, &cd]);
+        assert_eq!(merkle_root(c, &[d, ab], 2), root4);
+        assert_eq!(merkle_root(b, &[a, cd], 1), root4);
+    }
+
+    #[test]
+    fn policy_leaf_binds_id_and_data() {
+        let id = [0x42; 32];
+        let data = doc_bytes(1, 2, 3, 1, 0);
+        let leaf = policy_leaf(&id, &data);
+        assert_eq!(leaf, keccak256(&[&id, &data]));
+        assert_ne!(leaf, policy_leaf(&[0x43; 32], &data));
     }
 }

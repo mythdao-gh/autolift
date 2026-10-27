@@ -21,8 +21,10 @@ contract FundingCore {
     mapping(bytes32 => Obligation) public obligations;
     uint256 public reservedNative;
     mapping(address => uint256) public reservedPayout;
-    /// @notice Policy registry: policyId -> guest imageId (plan §2.4).
-    mapping(bytes32 => bytes32) public policyImages;
+    /// @notice Policy registry: policyId -> Merkle root of the policy set (plan §2.4
+    /// revision — policies are guest input DATA, Merkle-proven to the registered root;
+    /// one guest image per version serves every policy).
+    mapping(bytes32 => bytes32) public policyRoots;
     uint128 public maxPerRequestNative;
     uint128 public maxPerCellOpenNative;
     uint128 public maxPayoutPerRequest;
@@ -64,13 +66,13 @@ contract FundingCore {
         maxPayoutPerRequest = c;
     }
 
-    function registerPolicy(bytes32 policyId, bytes32 imageId_) external onlyStore {
+    function registerPolicy(bytes32 policyId, bytes32 root) external onlyStore {
         require(policyId != bytes32(0));
-        policyImages[policyId] = imageId_;
+        policyRoots[policyId] = root;
     }
 
     function revokePolicy(bytes32 policyId) external onlyStore {
-        delete policyImages[policyId];
+        delete policyRoots[policyId];
     }
 
     /// @notice Caps + dual-ledger solvency + obligation recording (plan §2.2/§4.2).
@@ -83,7 +85,7 @@ contract FundingCore {
         uint256 storeNativeBalance,
         uint256 storePayoutBalance
     ) external onlyStore {
-        require(p.policyId == bytes32(0) || policyImages[p.policyId] != bytes32(0), "unknown policy");
+        require(p.policyId == bytes32(0) || policyRoots[p.policyId] != bytes32(0), "unknown policy");
         require(p.advance <= maxPerRequestNative, "advance cap");
         require(uint256(p.refund) + p.reward <= maxPayoutPerRequest, "payout cap");
         require(openPerCellNative[cell] + p.advance <= maxPerCellOpenNative, "cell cap");

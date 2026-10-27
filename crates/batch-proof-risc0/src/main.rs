@@ -158,6 +158,11 @@ fn main() {
     let mut pending_sigs: Vec<([u8; 20], [u8; 32], Vec<u8>)> = Vec::new();
     let mut pending_cells: Vec<([u8; 20], [u8; 32])> = Vec::new();
     let mut steel_decl: Option<SteelViews> = None;
+    // Policy-in-data (plan §2.4 revision): the policy document arrives as input data,
+    // Merkle-proven to a root registered on-chain; the root is committed as the
+    // journal's 32-byte prefix (before any actions) so one image serves all policies.
+    let mut policy_doc: Option<([u8; 32], statement_v2::PolicyDoc)> = None;
+    let mut op_index: u32 = 0;
     // VerifyStmt dedup across the whole action stream (canonical OOV3 settles are not
     // idempotent at the statement level; plan §3.4.4).
     let mut seen_stmts: BTreeSet<[u8; 32]> = BTreeSet::new();
@@ -173,6 +178,8 @@ fn main() {
         };
     }
     for _ in 0u32..env::read() {
+        let this_op = op_index;
+        op_index += 1;
         match env::read::<InputOp>() {
             InputOp::SigHash {
                 user,
@@ -384,6 +391,7 @@ fn main() {
                 // the Cell is only funded by the Settle; atomicity makes order safe).
                 let mut contents = claim_contents.into_iter();
                 let mut claims_valid = 0usize;
+                let mut kinds_present: u8 = 0;
                 let mut stmt_commits: Vec<[u8; 32]> = Vec::new();
                 for claim in &parsed.claims {
                     match claim {
@@ -406,12 +414,14 @@ fn main() {
                                 statement_v2::eval_text_checks(&content, checks),
                                 "text checks failed"
                             );
+                            kinds_present |= statement_v2::claim_kind_bit(0x01);
                             claims_valid += 1;
                         }
                         statement_v2::Claim::RegistryFact(stmt_hash) => {
                             if seen_stmts.insert(*stmt_hash) {
                                 stmt_commits.push(*stmt_hash);
                             }
+                            kinds_present |= statement_v2::claim_kind_bit(0x02);
                             claims_valid += 1;
                         }
                         statement_v2::Claim::RaAttested {
@@ -444,27 +454,63 @@ fn main() {
                             if seen_stmts.insert(h) {
                                 stmt_commits.push(h);
                             }
+                            kinds_present |= statement_v2::claim_kind_bit(0x04);
                             claims_valid += 1;
                         }
                     }
                 }
-                // Policy engine (policy-zero): context present ⇒ declared amounts pass;
-                // no claims ⇒ no funding (plan §2.4).
-                let (refund, reward) =
-                    statement_v2::policy_zero_amounts(claims_valid, &parsed.policy)
-                        .expect("policy: context required");
-                assert_eq!(refund, parsed.policy.refund, "policy: refund mismatch");
-                assert_eq!(reward, parsed.policy.reward, "policy: reward mismatch");
+                // Policy engine: with an attested policy document, enforce it (the
+                // envelope's policyId must match the attestation); without one, only
+                // the legacy policy-zero rule applies and the envelope's policyId must
+                // be 0 (the Store requires a registered root for non-zero ids).
+                match &policy_doc {
+                    Some((policy_id, doc)) => {
+                        assert_eq!(
+                            &parsed.policy.policy_id, policy_id,
+                            "policy: envelope policyId != attested policyId"
+                        );
+                        statement_v2::enforce_policy(doc, &parsed.policy, claims_valid, kinds_present)
+                            .expect("policy enforcement failed");
+                    }
+                    None => {
+                        assert_eq!(
+                            parsed.policy.policy_id, [0u8; 32],
+                            "policy: non-zero policyId needs a policy attestation"
+                        );
+                        let (refund, reward) =
+                            statement_v2::policy_zero_amounts(claims_valid, &parsed.policy)
+                                .expect("policy: context required");
+                        assert_eq!(refund, parsed.policy.refund, "policy: refund mismatch");
+                        assert_eq!(reward, parsed.policy.reward, "policy: reward mismatch");
+                    }
+                }
                 request_user!(UserOp::Settle {
                     coin: parsed.policy.coin,
-                    refund,
-                    reward
+                    refund: parsed.policy.refund,
+                    reward: parsed.policy.reward
                 });
                 for stmt_hash in stmt_commits {
                     request_user!(UserOp::VerifyStmt(stmt_hash));
                 }
                 // User-declared effect ops (extension-built, id/funds-data-hash bound):
                 env::commit_slice(&parsed.ops);
+            }
+            InputOp::PolicyAttestation {
+                policy_id,
+                data,
+                proof,
+                index,
+            } => {
+                assert!(this_op == 0, "policy attestation must be the first op");
+                let leaf = statement_v2::policy_leaf(&policy_id, &data);
+                let root = statement_v2::merkle_root(leaf, &proof, index);
+                // Journal prefix: the root precedes all actions; the Store checks it
+                // against the registered root for the policyId.
+                env::commit_slice(&root);
+                policy_doc = Some((
+                    policy_id,
+                    statement_v2::decode_policy(&data).expect("bad policy doc"),
+                ));
             }
             InputOp::SteelViews(decl) => {
                 steel_decl = Some(decl);

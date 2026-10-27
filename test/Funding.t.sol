@@ -114,7 +114,7 @@ contract FundingTest is Test {
 
     function test_registered_policy_allows_request() public {
         request(fundsDataBasic);
-        assertEq(store.fundingCore().policyImages(policyIdAb), bytes32(uint256(2)));
+        assertEq(store.fundingCore().policyRoots(policyIdAb), bytes32(uint256(2)));
     }
 
     function test_registerPolicy_owner_only() public {
@@ -220,24 +220,36 @@ contract FundingTest is Test {
         assertTrue(ok);
     }
 
-    function test_applyActionsZK_policy_overload_uses_policy_image() public {
+    /// Policy-in-data (plan §2.4 revision): the journal carries the Merkle root the
+    /// guest proved the policy against as a 32-byte prefix; the chain checks the
+    /// policyId→root registration. All policies verify against the ONE imageId.
+    function test_applyActionsZK_policy_root_binding() public {
+        bytes32 root = bytes32(uint256(2));
         vm.prank(owner);
-        store.registerPolicy(policyIdAb, bytes32(uint256(2)));
+        store.registerPolicy(policyIdAb, root);
 
-        bytes32 journal = sha256(hex"");
-        // legacy signature: default imageId
+        bytes memory actions = hex"";
+        bytes memory journal = bytes.concat(root, actions);
+        // The proof verifies against the single imageId over the FULL journal.
         vm.expectCall(
-            address(verifier), abi.encodeCall(verifier.verify, (bytes("seal"), bytes32(uint256(1)), journal))
+            address(verifier), abi.encodeCall(verifier.verify, (bytes("seal"), bytes32(uint256(1)), sha256(journal)))
         );
-        store.applyActionsZK(hex"", stranger, "seal");
-        // policy overload: the registered policy image
+        store.applyActionsZK(policyIdAb, journal, stranger, "seal", false);
+
+        // Wrong root for the registered policyId reverts.
+        vm.expectRevert("unknown policy root");
+        store.applyActionsZK(policyIdAb, bytes.concat(bytes32(uint256(3)), actions), stranger, "seal", false);
+        // Unregistered policyId reverts.
+        vm.expectRevert("unknown policy root");
+        store.applyActionsZK(bytes32(uint256(0x99)), journal, stranger, "seal", false);
+        // Missing prefix reverts.
+        vm.expectRevert("no policy root");
+        store.applyActionsZK(policyIdAb, actions, stranger, "seal", false);
+        // Legacy policyId-0 path: no prefix, default image.
         vm.expectCall(
-            address(verifier), abi.encodeCall(verifier.verify, (bytes("seal"), bytes32(uint256(2)), journal))
+            address(verifier), abi.encodeCall(verifier.verify, (bytes("seal"), bytes32(uint256(1)), sha256(actions)))
         );
-        store.applyActionsZK(policyIdAb, hex"", stranger, "seal", false);
-        // unknown policyId reverts
-        vm.expectRevert("unknown policy");
-        store.applyActionsZK(bytes32(uint256(0x99)), hex"", stranger, "seal", false);
+        store.applyActionsZK(bytes32(0), actions, stranger, "seal", false);
     }
 
     function test_setFundingCaps_owner_only() public {

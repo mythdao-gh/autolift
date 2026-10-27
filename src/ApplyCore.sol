@@ -20,14 +20,24 @@ contract ApplyCore is StoreState {
     /// on-chain re-checks are skipped. With steel=false the journal IS the actions
     /// stream and every check runs on-chain — the fallback stays live (and is
     /// re-forced by zeroing the FundingCore's steelConfigId).
-    function applyZK(bytes32 img, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external {
+    function applyZK(bytes32 policyId, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external {
         bytes calldata actions = journal;
         if(steel){
             require(journal.length >= 96, "no steel commitment");
             fundingCore.checkSteelCommit(journal[journal.length - 96:]);
-            actions = journal[0:journal.length - 96];
+            actions = actions[0:actions.length - 96];
         }
-        verifier.verify(proof, img, sha256(abi.encodePacked(journal)));
+        // Policy-in-data (plan §2.4 revision): the guest commits the Merkle root it
+        // proved the policy against as the journal's 32-byte prefix; the policyId maps
+        // to the registered root here. All policies verify against the ONE imageId
+        // (the guest version); policyId 0 is the legacy no-policy path (no prefix).
+        if(policyId != bytes32(0)){
+            require(actions.length >= 32, "no policy root");
+            bytes32 root = bytes32(actions[0:32]);
+            require(root != bytes32(0) && fundingCore.policyRoots(policyId) == root, "unknown policy root");
+            actions = actions[32:];
+        }
+        verifier.verify(proof, imageId, sha256(abi.encodePacked(journal)));
         applyActions(actions, coinOwner, steel);
     }
 

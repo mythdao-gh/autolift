@@ -74,9 +74,9 @@ contract Store is IBeacon, StoreState{
         fundingCore.setFundingCaps(a, b, c);
         emit FundsCapsSet(a, b, c);
     }
-    function registerPolicy(bytes32 policyId, bytes32 imageId_) external onlyOwner{
-        fundingCore.registerPolicy(policyId, imageId_);
-        emit PolicyRegistered(policyId, imageId_);
+    function registerPolicy(bytes32 policyId, bytes32 root) external onlyOwner{
+        fundingCore.registerPolicy(policyId, root);
+        emit PolicyRegistered(policyId, root);
     }
     function revokePolicy(bytes32 policyId) external onlyOwner{
         fundingCore.revokePolicy(policyId);
@@ -180,7 +180,7 @@ contract Store is IBeacon, StoreState{
     /// @notice Legacy entry: no Steel commitment — all checks run on-chain.
     /// @notice Legacy entry: no Steel commitment — all checks run on-chain.
     function applyActionsZK(bytes calldata actions, address coinOwner, bytes calldata proof) external{
-        _viaCore(imageId, actions, coinOwner, proof, false);
+        _viaCore(bytes32(0), actions, coinOwner, proof, false);
     }
     /// @notice Full entry (plan §2.4 + Steel migration): the proof is verified against
     /// the policy's registered guest image (0 = the default imageId). With steel=true
@@ -191,18 +191,16 @@ contract Store is IBeacon, StoreState{
     /// the journal IS the actions stream and every check runs on-chain — the fallback
     /// stays live (and is re-forced by zeroing the core's steelConfigId).
     function applyActionsZK(bytes32 policyId, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external{
-        bytes32 img = policyId == bytes32(0) ? imageId : fundingCore.policyImages(policyId);
-        require(img != bytes32(0), "unknown policy");
-        _viaCore(img, journal, coinOwner, proof, steel);
+        _viaCore(policyId, journal, coinOwner, proof, steel);
     }
     /// @dev The ZK-apply path runs in ApplyCore under delegatecall (EIP-170 — the
     /// actions interpreter does not fit in the Store alongside the funding surface).
-    function _viaCore(bytes32 img, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) internal{
+    function _viaCore(bytes32 policyId, bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) internal{
         address core = applyCore;
         // Fail closed: delegatecall to an unset address would succeed vacuously.
         require(core != address(0), "apply core not configured");
         (bool ok, bytes memory ret) = core.delegatecall(
-            abi.encodeWithSelector(ApplyCore.applyZK.selector, img, journal, coinOwner, proof, steel)
+            abi.encodeWithSelector(ApplyCore.applyZK.selector, policyId, journal, coinOwner, proof, steel)
         );
         if(!ok){
             assembly { revert(add(ret, 32), mload(ret)) }

@@ -98,6 +98,17 @@ fn encode_input(input: &str, output: &str) {
                 cred_sig: unhex(item["cred_sig"].as_str().unwrap()),
                 response: response_from(&item["response"]),
             },
+            "policy" => InputOp::PolicyAttestation {
+                policy_id: unhex(item["policy_id"].as_str().unwrap()).try_into().unwrap(),
+                data: unhex(item["data"].as_str().unwrap()),
+                proof: item["proof"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| unhex(p.as_str().unwrap()).try_into().unwrap())
+                    .collect(),
+                index: item["index"].as_u64().unwrap(),
+            },
             other => panic!("unknown op {other}"),
         };
         ops.push(op);
@@ -231,6 +242,57 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("image-id") => println!("{}", image_id_hex()),
+        Some("policy-root") => {
+            // policy-root <policies.json> — JSON: [{"policy_id":"0x…","data":"0x…"},…]
+            // Prints each leaf and the Merkle root (sorted-pair tree over leaves).
+            let path = args.get(1).cloned().expect("policy-root needs a json file");
+            let json: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path).expect("unreadable"))
+                    .expect("bad json");
+            let mut leaves: Vec<([u8; 32], [u8; 32])> = json
+                .as_array()
+                .expect("list")
+                .iter()
+                .map(|e| {
+                    let policy_id: [u8; 32] =
+                        unhex(e["policy_id"].as_str().unwrap()).try_into().unwrap();
+                    let data = unhex(e["data"].as_str().unwrap());
+                    (policy_id, statement_v2::policy_leaf(&policy_id, &data))
+                })
+                .collect();
+            leaves.sort_by_key(|(id, _)| *id);
+            // Perfect binary tree: zero-leaf padding to a power of two, so every level
+            // has a sibling and the guest's index-bit fold matches.
+            let leaves_only: Vec<[u8; 32]> = leaves.iter().map(|(_, l)| *l).collect();
+            let mut n = 1usize;
+            while n < leaves_only.len() {
+                n *= 2;
+            }
+            let mut padded = leaves_only.clone();
+            padded.resize(n, [0u8; 32]);
+            let mut level = padded.clone();
+            let mut levels: Vec<Vec<[u8; 32]>> = vec![level.clone()];
+            while level.len() > 1 {
+                let mut next = Vec::new();
+                for pair in level.chunks(2) {
+                    next.push(statement_v2::keccak256(&[&pair[0], &pair[1]]));
+                }
+                levels.push(next.clone());
+                level = next;
+            }
+            for (i, _) in leaves_only.iter().enumerate() {
+                let mut proof = Vec::new();
+                let mut idx = i;
+                for lvl in &levels[..levels.len() - 1] {
+                    proof.push(lvl[idx ^ 1]);
+                    idx >>= 1;
+                }
+                let proof_hex: Vec<String> =
+                    proof.iter().map(|p| format!("0x{}", hex::encode(p))).collect();
+                println!("proof[{}]: [{}]", i, proof_hex.join(", "));
+            }
+                        println!("root: 0x{}", hex::encode(level[0]));
+        }
         Some("steel-config-id") => {
             let chain_id: u64 = flag_value(&args, "--chain-id").parse().expect("chain id");
             let spec = flag_value(&args, "--spec");

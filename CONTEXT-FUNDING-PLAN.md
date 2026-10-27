@@ -643,6 +643,18 @@ pole), extension last (T-8.8–8.10) on the proven harness.
 
 ## 10. Implementation deviations (as built)
 
+- **Policies are data, not images (plan §2.4 revision).** Exactly one guest image per
+  version (`setConfig`'s imageId); a policy is a 50-byte document
+  (`maxAdvance ‖ maxRefund ‖ maxReward ‖ minClaims ‖ requireKindsMask`, big-endian)
+  supplied as guest input with a Merkle proof (`leaf = keccak256(policyId ‖ data)`,
+  index-bit fold, zero-padded perfect tree) against the root registered per policyId
+  in the FundingCore (`policyRoots`; `registerPolicy`/`revokePolicy` unchanged in
+  shape). The guest commits the root as the journal's 32-byte prefix (before the
+  actions; the Steel commitment remains the suffix) and enforces the document against
+  the envelope + proven claims; the chain slices the prefix and checks the
+  registration. `policyId == 0` keeps the legacy no-policy path (guest-side
+  policy-zero + no prefix). The host CLI gains a `policy` encode op and a
+  `policy-root` tree builder.
 - **Steel migration implemented (OQ-13 → done).** The pure view checks (CheckSig,
   CheckUserPubKey) verify in-guest against a Steel-committed block: the guest
   accumulates every view check it commits, requires the host's declarations to equal
