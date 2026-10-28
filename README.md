@@ -11,7 +11,8 @@ OOv3 statements for non-programmable facts), waits for the proven effects, and r
 - `crates/` — the risc0 guest (`batch-proof-risc0`: passkey + RA + text/extern claims
   + policy enforcement, all in the zkVM) and its host tooling
   (`batch-proof-host`: `encode`, `run [--prove]`, `policy-root`, `steel-config-id`,
-  and `serve` — the remote prover HTTP endpoint).
+  and `serve` — the remote prover: batches concurrent prove requests into one guest
+  execution, preflights the apply, and submits it server-side).
 - `extension/` — the standalone AutoLift browser extension: wallitify's background
   core (protocol, stub, adapters, approvals) with the AutoLift Cell wallet built in.
 - `site/` — the AutoLift dapp: connect (any wallitify-compatible provider), passkey
