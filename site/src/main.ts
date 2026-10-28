@@ -5,8 +5,9 @@
  *
  * Flow: connect → the built-in AutoLift Cell wallet's address → build the funding
  * envelope (deploy-kit funds-data-v2) → requestFunds userOp → passkey enrollment +
- * ceremony on this origin → RA signature (config.raUrl) → POST the batch to the
- * remote prover (batch-proof-host serve) → submit the journal via applyActionsZK.
+ * ceremony on this origin → RA signature (config.raUrl) → POST to the remote prover
+ * (batch-proof-host serve) — the prover batches this request with others into ONE
+ * guest execution and submits the apply server-side; the response carries the tx.
  *
  * Deployment config (store, coin, policy, RA, prover) is read from /config.json so
  * the same build serves any chain.
@@ -27,14 +28,13 @@ interface DeploymentConfig {
   policyIndex: number;
   chainId: number;
   raUrl: string; // POST {credentialId, userId, cell} → {signature}
+  raAddress: string;
   coinOwner: string;
+  /** Steel for the in-guest view checks (the prover merges per-user cells/sigs). */
+  steel?: { chainId: number; spec: string };
 }
 
 const CELL_IFACE = new Interface(["function requestFunds(bytes fundsData)"]);
-const STORE_IFACE = new Interface([
-  "function applyActionsZK(bytes journal, address coinOwner, bytes proof, bool steel)",
-]);
-
 const $ = (id: string) => document.getElementById(id)!;
 const log = (msg: string) => {
   $("log").textContent += msg + "\n";
@@ -134,6 +134,10 @@ async function requestFunding(): Promise<void> {
 
   // RA registration signature over (credentialId ‖ userId ‖ cell) — the RA service
   // is the enrollment-only trust component (plan §5.6).
+  const { keccak256 } = await import("../../../deploy-kit/src/funds-data-v2.ts");
+  const raDigest = keccak256(
+    `0x${enrollment.credentialId!.slice(2)}${(assertion.userHandle ?? "").slice(2)}${cell!.slice(2).toLowerCase()}`,
+  );
   const raResp = (await (
     await fetch(config.raUrl, {
       method: "POST",
@@ -158,6 +162,24 @@ async function requestFunding(): Promise<void> {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
+        ...(config.steel
+          ? {
+              steel: {
+                chainId: config.steel.chainId,
+                spec: config.steel.spec,
+                store: config.store,
+                cells: [cell],
+                sigs: [
+                  {
+                    addr: config.raAddress,
+                    digest: raDigest,
+                    sig: raResp.signature,
+                    contract: false,
+                  },
+                ],
+              },
+            }
+          : {}),
         ops: [
           {
             op: "policy",
@@ -196,21 +218,13 @@ async function requestFunding(): Promise<void> {
     log(`prover error: ${resp.error}`);
     return;
   }
+  const applied = (resp as { txHash?: string }).txHash;
   log(`journal: ${resp.journal.slice(0, 42)}… (${(resp.journal.length - 2) / 2} bytes)`);
-
-  // Apply: anyone may submit (dev mode: the mock verifier accepts "0x01"; production
-  // submits the real seal). coinOwner fields the statement bonds.
-  const applyData = STORE_IFACE.encodeFunctionData("applyActionsZK", [
-    resp.journal,
-    config.coinOwner,
-    "0x01",
-    false,
-  ]);
-  const applyTx = await provider()!.request({
-    method: "eth_sendTransaction",
-    params: [{ from: cell, to: config.store, data: applyData }],
-  });
-  log(`applied: ${applyTx}`);
+  log(
+    applied
+      ? `applied server-side in the batch: ${applied}`
+      : "proved (no submitter configured on the prover) — journal in hand for manual apply",
+  );
 }
 
 $("connect").addEventListener("click", () => void connect());

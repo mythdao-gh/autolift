@@ -255,19 +255,224 @@ async fn steel_env_input(
     env.into_input().await.expect("steel input failed")
 }
 
-/// `serve`: the remote prover. POST /prove with
-/// {"ops": [<encode op objects>], "steel": <steel.json object>} and get
-/// {"journal": "0x…"} — one guest execution per batch (many users, one VM call;
-/// with --prove, one real receipt). Keep it behind a trusted listener — proving is
-/// expensive and the ops carry user data.
-fn serve(port: u16, rpc: Option<String>, prove: bool) {
+/// `serve`: the remote prover AND submitter. POST /prove with
+/// {"ops": [<encode op objects>], "steel": <steel decl object>} — the request joins the
+/// OPEN batch; when the batch closes (max size or window), one guest execution covers
+/// every request in it, the journal applies on-chain server-side (with --store +
+/// --submit-key), and every waiter gets the same {"journal", "txHash"} — one VM call,
+/// one proof verification, one transaction for many users.
+///
+/// Dev mode (--dev) executes without proving and submits with the dummy seal "0x01"
+/// (mock verifiers only). Keep the listener trusted: ops carry user data and proving
+/// is expensive.
+struct BatchEntry {
+    ops: Vec<InputOp>,
+    steel: Option<statement_v2::io::SteelViews>,
+    respond: std::sync::mpsc::Sender<Result<(String, Option<String>), String>>,
+}
+
+struct BatchState {
+    entries: Vec<BatchEntry>,
+    open: bool,
+    /// Bumped each time a batch is taken early (max size); a window closer only fires
+    /// for the generation that armed it.
+    generation: u64,
+}
+
+struct ServeConfig {
+    rpc: Option<String>,
+    prove: bool,
+    dev: bool,
+    store: Option<[u8; 20]>,
+    submit_key: Option<String>,
+    coin_owner: Option<[u8; 20]>,
+    batch_window_ms: u64,
+    batch_max: usize,
+}
+
+/// Process one closed batch: merge the ops (policy attestations deduped and moved to
+/// the front, then the action ops in arrival order; steel declarations merged by
+/// union), execute/prove once, and submit the apply on-chain when configured.
+fn process_batch(
+    parts: Vec<(Vec<InputOp>, Option<statement_v2::io::SteelViews>)>,
+    cfg: &ServeConfig,
+) -> Result<(String, Option<String>), String> {
+    let mut attestations: Vec<InputOp> = Vec::new();
+    let mut seen_attestations: std::collections::BTreeSet<Vec<u8>> = std::collections::BTreeSet::new();
+    let mut actions: Vec<InputOp> = Vec::new();
+    let mut steel: Option<statement_v2::io::SteelViews> = None;
+    let mut had_steel = false;
+    for (entry_ops, entry_steel) in parts {
+        for op in entry_ops {
+            match op {
+                InputOp::PolicyAttestation { .. } => {
+                    let key = risc0_zkvm::serde::to_vec(&op)
+                        .unwrap()
+                        .iter()
+                        .flat_map(|w| w.to_le_bytes())
+                        .collect::<Vec<u8>>();
+                    if seen_attestations.insert(key) {
+                        attestations.push(op);
+                    }
+                }
+                other => actions.push(other),
+            }
+        }
+        if let Some(decl) = entry_steel {
+            had_steel = true;
+            match &mut steel {
+                None => steel = Some(decl),
+                Some(acc) => {
+                    assert_eq!(
+                        acc.chain_id, decl.chain_id,
+                        "batch: chain id mismatch across requests"
+                    );
+                    assert_eq!(acc.spec_id, decl.spec_id, "batch: spec mismatch");
+                    assert_eq!(acc.store, decl.store, "batch: store mismatch");
+                    for c in decl.cells {
+                        if !acc.cells.contains(&c) {
+                            acc.cells.push(c);
+                        }
+                    }
+                    for s in decl.sigs {
+                        if !acc.sigs.iter().any(|x| {
+                            x.addr == s.addr && x.digest == s.digest && x.sig == s.sig
+                        }) {
+                            acc.sigs.push(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut ops = attestations;
+    ops.extend(actions);
+
+    let mut builder = ExecutorEnv::builder();
+    if let Some(decl) = steel {
+        let rpc = cfg.rpc.clone().ok_or("steel requested but no --rpc")?;
+        let input = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(steel_env_input(&decl, &rpc));
+        ops.push(InputOp::SteelViews(decl));
+        builder.write(&(ops.len() as u32)).unwrap();
+        for op in &ops {
+            builder.write(op).unwrap();
+        }
+        builder.write(&input).unwrap();
+    } else {
+        builder.write(&(ops.len() as u32)).unwrap();
+        for op in &ops {
+            builder.write(op).unwrap();
+        }
+    }
+    let env = builder.build().map_err(|e| e.to_string())?;
+    let elf = guest_elf();
+    let (journal, seal) = if cfg.prove {
+        let receipt = default_prover()
+            .prove_with_opts(env, elf, &ProverOpts::default())
+            .map_err(|e| e.to_string())?
+            .receipt;
+        let seal = receipt
+            .inner
+            .groth16()
+            .map_err(|e| e.to_string())?
+            .seal
+            .clone();
+        (receipt.journal.bytes.clone(), seal)
+    } else {
+        if !cfg.dev {
+            return Err("execute-only mode needs --dev".into());
+        }
+        let session = default_executor()
+            .execute(env, elf)
+            .map_err(|e| e.to_string())?;
+        (session.journal.bytes.clone(), vec![0x01])
+    };
+    let journal_hex = format!("0x{}", hex::encode(&journal));
+
+    // Server-side submission: preflight the apply (a false statement / guard failure
+    // surfaces here without burning the batch), then send it.
+    let tx_hash = match (cfg.store, &cfg.submit_key, cfg.coin_owner) {
+        (Some(store), Some(key), Some(coin_owner)) => {
+            let rpc = cfg.rpc.clone().ok_or("submit needs --rpc")?;
+            Some(tokio::runtime::Runtime::new().unwrap().block_on(submit_apply(
+                &rpc, store, key, coin_owner, &journal, &seal, had_steel,
+            ))?)
+        }
+        _ => None,
+    };
+    Ok((journal_hex, tx_hash))
+}
+
+/// Preflight + send applyActionsZK(journal, coinOwner, seal, steel) from the submit key.
+async fn submit_apply(
+    rpc: &str,
+    store: [u8; 20],
+    key: &str,
+    coin_owner: [u8; 20],
+    journal: &[u8],
+    seal: &[u8],
+    steel: bool,
+) -> Result<String, String> {
+    use alloy::network::TransactionBuilder;
+    use alloy::primitives::{Address, Bytes};
+    use alloy::providers::{Provider, ProviderBuilder};
+    use alloy::rpc::types::TransactionRequest;
+    use alloy::signers::local::PrivateKeySigner;
+    use alloy_sol_types::{SolCall, sol};
+
+    sol! {
+        function applyActionsZK(bytes journal, address coinOwner, bytes proof, bool steel);
+    }
+    let signer: PrivateKeySigner = key.parse().map_err(|e| format!("bad key: {e}"))?;
+    let provider = ProviderBuilder::new()
+        .wallet(signer)
+        .connect_http(rpc.parse().map_err(|e| format!("bad rpc url: {e}"))?);
+    let calldata = applyActionsZKCall {
+        journal: Bytes::from(journal.to_vec()),
+        coinOwner: alloy::primitives::Address::from(coin_owner),
+        proof: Bytes::from(seal.to_vec()),
+        steel,
+    }
+    .abi_encode();
+    let tx = TransactionRequest::default()
+        .with_to(Address::from(store))
+        .with_input(Bytes::from(calldata));
+    // Preflight: surface a revert before burning the batch's gas.
+    provider
+        .call(tx.clone())
+        .await
+        .map_err(|e| format!("apply preflight reverted: {e}"))?;
+    let pending = provider
+        .send_transaction(tx)
+        .await
+        .map_err(|e| format!("apply submit failed: {e}"))?;
+    let receipt = pending
+        .get_receipt()
+        .await
+        .map_err(|e| format!("apply receipt failed: {e}"))?;
+    if !receipt.status() {
+        return Err("apply reverted on-chain".into());
+    }
+    Ok(format!("{:#x}", receipt.transaction_hash))
+}
+
+fn serve(port: u16, cfg: ServeConfig) {
     use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind failed");
-    eprintln!("batch-proof-host serving on 127.0.0.1:{port}");
-    let rpc = std::sync::Arc::new(rpc);
+    eprintln!(
+        "batch-proof-host serving on 127.0.0.1:{port} (window {}ms, max {})",
+        cfg.batch_window_ms, cfg.batch_max
+    );
+    let cfg = Arc::new(cfg);
+    let state: Arc<Mutex<BatchState>> =
+        Arc::new(Mutex::new(BatchState { entries: Vec::new(), open: false, generation: 0 }));
     for stream in listener.incoming() {
         let mut stream = stream.expect("accept");
-        let rpc = rpc.clone();
+        let state = state.clone();
+        let cfg = cfg.clone();
         std::thread::spawn(move || {
             // Read the header block, then exactly content-length body bytes (the
             // client keeps the connection open — read_to_end would deadlock).
@@ -300,61 +505,113 @@ fn serve(port: u16, rpc: Option<String>, prove: bool) {
             }
             let text = String::from_utf8_lossy(&buf);
             let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
+            // Health check: echoes the configured store so callers can tell a fresh
+            // server from a stale one squatting on the port.
+            if text.starts_with("GET /health") {
+                let json = format!(
+                    "{{\"ok\": true, \"store\": \"{}\"}}",
+                    cfg.store.map(hex::encode).unwrap_or_default()
+                );
+                let out = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
+                    json.len()
+                );
+                stream.write_all(out.as_bytes()).ok();
+                return;
+            }
             let mut respond = |code: &str, json: String| {
                 let out = format!(
-                    "HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{json}",
+                    "HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
                     json.len()
                 );
                 stream.write_all(out.as_bytes()).ok();
             };
-            let run = (|| -> Result<String, String> {
+
+            let entry = (|| -> Result<(Vec<InputOp>, Option<statement_v2::io::SteelViews>), String> {
                 let json: serde_json::Value =
                     serde_json::from_str(body).map_err(|e| format!("bad json: {e}"))?;
-                // Reuse encode's op mapping by running the JSON through it.
-                let ops_json = json["ops"].clone();
                 let mut ops: Vec<InputOp> = Vec::new();
-                for item in ops_json.as_array().ok_or("ops must be a list")? {
+                for item in json["ops"].as_array().ok_or("ops must be a list")? {
                     ops.push(op_from_json(item));
                 }
-                let mut builder = ExecutorEnv::builder();
-                if let Some(steel) = json.get("steel") {
-                    let rpc = rpc.as_ref().clone().ok_or("steel requested but no --rpc")?;
-                    let decl = steel_decl_from_value(steel);
-                    let input = tokio::runtime::Runtime::new()
-                        .unwrap()
-                        .block_on(steel_env_input(&decl, &rpc));
-                    ops.push(InputOp::SteelViews(decl));
-                    builder.write(&(ops.len() as u32)).unwrap();
-                    for op in &ops {
-                        builder.write(op).unwrap();
-                    }
-                    builder.write(&input).unwrap();
-                } else {
-                    builder.write(&(ops.len() as u32)).unwrap();
-                    for op in &ops {
-                        builder.write(op).unwrap();
-                    }
-                }
-                let env = builder.build().map_err(|e| e.to_string())?;
-                let elf = guest_elf();
-                if prove {
-                    let receipt = default_prover()
-                        .prove_with_opts(env, elf, &ProverOpts::default())
-                        .map_err(|e| e.to_string())?
-                        .receipt;
-                    Ok(format!("0x{}", hex::encode(&receipt.journal.bytes)))
-                } else {
-                    let session = default_executor()
-                        .execute(env, elf)
-                        .map_err(|e| e.to_string())?;
-                    Ok(format!("0x{}", hex::encode(&session.journal.bytes)))
-                }
+                Ok((ops, json.get("steel").map(steel_decl_from_value)))
             })();
-            match run {
-                Ok(journal) => respond("200 OK", format!("{{\"journal\": \"{journal}\"}}")),
-                Err(e) => respond("400 Bad Request", format!("{{\"error\": \"{}\"}}", e.replace('"', "'"))),
+            let (ops, steel) = match entry {
+                Ok(v) => v,
+                Err(e) => {
+                    respond("400 Bad Request", format!("{{\"error\": \"{}\"}}", e.replace('"', "'")));
+                    return;
+                }
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let entry = BatchEntry { ops, steel, respond: tx };
+
+            // Enqueue; the first entry of a batch arms the window closer.
+            {
+                let mut st = state.lock().unwrap();
+                st.entries.push(entry);
+                if !st.open {
+                    st.open = true;
+                    let generation = st.generation;
+                    let state = state.clone();
+                    let cfg = cfg.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(cfg.batch_window_ms));
+                        close_and_process(state, cfg, generation);
+                    });
+                }
+                if st.entries.len() >= cfg.batch_max {
+                    st.open = false;
+                    st.generation += 1; // disarm the window closer
+                    let entries = std::mem::take(&mut st.entries);
+                    let cfg = cfg.clone();
+                    std::thread::spawn(move || finish_batch(entries, cfg));
+                }
+            }
+            // Wait for the batch outcome.
+            match rx.recv() {
+                Ok(Ok((journal, tx_hash))) => respond(
+                    "200 OK",
+                    match tx_hash {
+                        Some(tx) => format!("{{\"journal\": \"{journal}\", \"txHash\": \"{tx}\", \"status\": \"applied\"}}"),
+                        None => format!("{{\"journal\": \"{journal}\", \"status\": \"proved\"}}"),
+                    },
+                ),
+                Ok(Err(e)) => respond("400 Bad Request", format!("{{\"error\": \"{}\"}}", e.replace('"', "'"))),
+                Err(_) => respond("500 Internal Server Error", "{\"error\": \"batch dropped\"}".into()),
             }
         });
+    }
+}
+
+fn close_and_process(
+    state: std::sync::Arc<std::sync::Mutex<BatchState>>,
+    cfg: std::sync::Arc<ServeConfig>,
+    generation: u64,
+) {
+    let entries = {
+        let mut st = state.lock().unwrap();
+        if !st.open || st.generation != generation {
+            return; // already taken (batch max fired) or superseded
+        }
+        st.open = false;
+        st.generation += 1;
+        std::mem::take(&mut st.entries)
+    };
+    finish_batch(entries, cfg);
+}
+
+fn finish_batch(entries: Vec<BatchEntry>, cfg: std::sync::Arc<ServeConfig>) {
+    if entries.is_empty() {
+        return;
+    }
+    let (responders, parts): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .map(|e| (e.respond, (e.ops, e.steel)))
+        .unzip();
+    let result = process_batch(parts, &cfg);
+    for tx in responders {
+        let _ = tx.send(result.clone());
     }
 }
 
@@ -364,9 +621,23 @@ fn main() {
         Some("image-id") => println!("{}", image_id_hex()),
         Some("serve") => {
             let port: u16 = flag_value(&args, "--port").parse().expect("port");
-            let rpc = flag_value_opt(&args, "--rpc");
-            let prove = args.iter().any(|a| a == "--prove");
-            serve(port, rpc, prove);
+            let cfg = ServeConfig {
+                rpc: flag_value_opt(&args, "--rpc"),
+                prove: args.iter().any(|a| a == "--prove"),
+                dev: args.iter().any(|a| a == "--dev"),
+                store: flag_value_opt(&args, "--store")
+                    .map(|s| unhex(&s).try_into().unwrap()),
+                submit_key: flag_value_opt(&args, "--submit-key"),
+                coin_owner: flag_value_opt(&args, "--coin-owner")
+                    .map(|s| unhex(&s).try_into().unwrap()),
+                batch_window_ms: flag_value_opt(&args, "--batch-window-ms")
+                    .map(|v| v.parse().unwrap())
+                    .unwrap_or(2000),
+                batch_max: flag_value_opt(&args, "--batch-max")
+                    .map(|v| v.parse().unwrap())
+                    .unwrap_or(8),
+            };
+            serve(port, cfg);
         }
         Some("policy-root") => {
             // policy-root <policies.json> — JSON: [{"policy_id":"0x…","data":"0x…"},…]
