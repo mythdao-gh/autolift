@@ -13,5 +13,5 @@
     "types": ["svelte"],
     "noEmit": true
   },
-  "include": ["src", "../scripts/panel-bytecode.mjs", "../../../deploy-kit/src", "../../../deploy-kit/svelte.config.js"]
+  "include": ["src", "../scripts/panel-bytecode.mjs", "../../../contract-api/src", "../../../contract-api/svelte.config.js"]
 }

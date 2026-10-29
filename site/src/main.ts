@@ -17,7 +17,7 @@ import {
   encodeFundsDataV2,
   fundingRequestIdV2,
   passkeyChallenge,
-} from "../../../deploy-kit/src/funds-data-v2.ts";
+} from "../../../contract-api/src/funds-data-v2.ts";
 
 interface DeploymentConfig {
   store: string;
@@ -134,7 +134,7 @@ async function requestFunding(): Promise<void> {
 
   // RA registration signature over (credentialId ‖ userId ‖ cell) — the RA service
   // is the enrollment-only trust component (plan §5.6).
-  const { keccak256 } = await import("../../../deploy-kit/src/funds-data-v2.ts");
+  const { keccak256 } = await import("../../../contract-api/src/funds-data-v2.ts");
   const raDigest = keccak256(
     `0x${enrollment.credentialId!.slice(2)}${(assertion.userHandle ?? "").slice(2)}${cell!.slice(2).toLowerCase()}`,
   );
