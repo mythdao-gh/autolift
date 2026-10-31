@@ -13,3 +13,6 @@
 [submodule "lib/slhdsa-solidity"]
 	path = lib/slhdsa-solidity
 	url = https://github.com/skalenetwork/slhdsa-solidity
+[submodule "lib/utils"]
+	path = lib/utils
+	url = ../utils

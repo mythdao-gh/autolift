@@ -4,3 +4,4 @@ openzeppelin-contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/
 risc0-ethereum/=lib/risc0-ethereum/
 slhdsa-solidity/=lib/slhdsa-solidity/src/
 uma-protocol/=lib/uma-protocol/contracts/
+@gkgo-auth/=lib/utils/auth/src/
