@@ -176,7 +176,14 @@ contract ApplyCoreBatchTest is Test {
         bytes memory batchJournal = bytes.concat(bytes2(uint16(0)), program);
 
         legacyStore.applyActionsZK(legacyJournal, coinOwner, "seal", false);
+        uint256 gLegacy = vm.lastCallGas().gasTotalUsed;
         store.applyActionsZKBatch(batchJournal, coinOwner, "seal", false);
+        uint256 gBatch = vm.lastCallGas().gasTotalUsed;
+        // B-7 gate: the generated executor stays within 15% of the
+        // hand-rolled opcode interpreter on the settle flow.
+        assertLe(gBatch, (gLegacy * 115) / 100, "gas parity vs legacy");
+        emit log_named_uint("legacy settle gas", gLegacy);
+        emit log_named_uint("batch  settle gas", gBatch);
 
         FundingCore legacyFunding = legacyStore.fundingCore();
         FundingCore batchFunding = store.fundingCore();
