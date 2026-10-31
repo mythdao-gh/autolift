@@ -7,6 +7,8 @@
 use sha2::Sha256;
 use sha3::{Digest, Keccak256};
 
+pub mod batchops;
+
 pub const MAGIC: &[u8; 4] = b"ALT2";
 
 /// Proof-IO types shared by the guest and the host runner (single serde definition —

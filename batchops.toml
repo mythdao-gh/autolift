@@ -1,0 +1,105 @@
+# Autolift ApplyCore batch ops — the hand-rolled applyActions opcode stream
+# (0x0 mintSig, 0x1/0x3 request/cell-scoped sub-ops, 0x2 sigCheck) flattened
+# into generated VM-like methods. The legacy ALB1 path stays until the
+# generated executor is proven equivalent (PLAN B-6).
+[contract]
+name = "ApplyCore"
+
+[[method]]
+name = "mintSig"
+handler = "hook"
+operands = [{ name = "sigIndex", type = "uint256" }]
+
+[[method]]
+name = "reqTransfer"
+handler = "hook"
+operands = [
+  { name = "reqId", type = "bytes32" },
+  { name = "fundsHash", type = "bytes32" },
+  { name = "coin", type = "address", hoist = "always" },
+  { name = "amount", type = "uint256" },
+]
+
+[[method]]
+name = "cellTransfer"
+handler = "hook"
+operands = [
+  { name = "cell", type = "address" },
+  { name = "coin", type = "address", hoist = "always" },
+  { name = "amount", type = "uint256" },
+]
+
+[[method]]
+name = "reqCall"
+handler = "hook"
+operands = [
+  { name = "reqId", type = "bytes32" },
+  { name = "fundsHash", type = "bytes32" },
+  { name = "target", type = "address" },
+  { name = "data", type = "bytes" },
+  { name = "expectedResultHash", type = "bytes32" }, # zero = ignore result
+]
+
+[[method]]
+name = "cellCall"
+handler = "hook"
+operands = [
+  { name = "cell", type = "address" },
+  { name = "target", type = "address" },
+  { name = "data", type = "bytes" },
+  { name = "expectedResultHash", type = "bytes32" },
+]
+
+[[method]]
+name = "reqCheckKey"
+handler = "hook"
+operands = [
+  { name = "reqId", type = "bytes32" },
+  { name = "fundsHash", type = "bytes32" },
+  { name = "key", type = "bytes32" },
+]
+
+[[method]]
+name = "cellCheckKey"
+handler = "hook"
+operands = [
+  { name = "cell", type = "address" },
+  { name = "key", type = "bytes32" },
+]
+
+[[method]]
+name = "reqSettleAssertion"
+handler = "hook"
+operands = [
+  { name = "reqId", type = "bytes32" },
+  { name = "fundsHash", type = "bytes32" },
+  { name = "hash", type = "bytes32" },
+]
+
+[[method]]
+name = "cellSettleAssertion"
+handler = "hook"
+operands = [
+  { name = "cell", type = "address" },
+  { name = "hash", type = "bytes32" },
+]
+
+[[method]]
+name = "settle"
+handler = "hook"
+operands = [
+  { name = "reqId", type = "bytes32" },
+  { name = "fundsHash", type = "bytes32" },
+  { name = "payoutCoin", type = "address", hoist = "always" },
+  { name = "refund", type = "uint128" },
+  { name = "reward", type = "uint128" },
+]
+
+[[method]]
+name = "sigCheck"
+handler = "hook"
+operands = [
+  { name = "addr", type = "address" },
+  { name = "hash", type = "bytes32" },
+  { name = "sig", type = "bytes" },
+]

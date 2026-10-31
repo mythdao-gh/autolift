@@ -192,6 +192,21 @@ contract Store is IBeacon, StoreState{
     function applyActionsZK(bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external{
         _viaCore(journal, coinOwner, proof, steel, true);
     }
+    /// @notice Generated-executor batch entry (batchcalls B-6): same journal framing
+    /// as the ALB1 batch entry minus the magic — u16be count ‖ (policyId ‖ root)[count]
+    /// ‖ batch program (batchops.toml-generated format) ‖ optional Steel commitment.
+    function applyActionsZKBatch(bytes calldata journal, address coinOwner, bytes calldata proof, bool steel) external{
+        address core = applyCore;
+        require(core != address(0), "apply core not configured");
+        // Selector kept literal (pinned by ApplyCoreBatch.t.sol) to avoid the
+        // Store -> ApplyCoreBatch -> Cell -> Store import cycle.
+        (bool ok, bytes memory ret) = core.delegatecall(
+            abi.encodeWithSelector(bytes4(keccak256("applyZKBatch(bytes,address,bytes,bool)")), journal, coinOwner, proof, steel)
+        );
+        if(!ok){
+            assembly { revert(add(ret, 32), mload(ret)) }
+        }
+    }
     function _viaCore(bytes calldata journal, address coinOwner, bytes calldata proof, bool steel, bool batch) internal{
         address core = applyCore;
         // Fail closed: delegatecall to an unset address would succeed vacuously.
