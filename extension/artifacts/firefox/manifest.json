@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "AutoLift",
+  "version": "0.1.0",
+  "description": "AutoLift Cell wallet: context-funded transactions — passkey-verified web context, zk-proven effects, refunds and rewards from the Store.",
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "service-worker-loader.js"
+    ],
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "js": [
+        "src/content/index.iife.js"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "src/ui/popup/popup.html",
+    "default_title": "AutoLift"
+  },
+  "options_page": "src/ui/options/options.html",
+  "web_accessible_resources": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "resources": [
+        "stub.js"
+      ],
+      "use_dynamic_url": false
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "autolift@gkgo",
+      "strict_min_version": "121.0"
+    }
+  }
+}
