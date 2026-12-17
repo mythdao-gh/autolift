@@ -1,6 +1,6 @@
 {
   "name": "@autolift/extension",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "AutoLift standalone extension: the AutoLift Cell wallet, built on wallitify's internals (protocol, stub, adapters, background core).",
   "type": "module",
   "scripts": {

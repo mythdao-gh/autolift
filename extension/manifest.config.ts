@@ -9,7 +9,7 @@ import type { ManifestV3Export } from "@crxjs/vite-plugin";
 const manifest: ManifestV3Export = {
   manifest_version: 3,
   name: "AutoLift",
-  version: "0.1.0",
+  version: "0.0.1",
   description:
     "AutoLift Cell wallet: context-funded transactions — passkey-verified web context, zk-proven effects, refunds and rewards from the Store.",
   permissions: ["storage", "tabs"],
