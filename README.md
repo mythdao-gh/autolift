@@ -34,6 +34,13 @@ commitment appended, the pure view checks (CheckSig, CheckUserPubKey) are verifi
 in-guest against a committed block and skipped on-chain (the on-chain fallback stays
 live — zero the FundingCore's steelConfigId to re-force it).
 
+## Execution permissions
+
+AutoLift Cells do not issue ERC-7715 native-transfer grants. A Cell balance can include
+advances that the Store must recover; the current ledger does not expose an enforceable
+per-Cell spendable balance for delegated redemption. Both extension builds leave the
+Cell capability disabled. This does not change existing owner-approved transactions.
+
 ## Build & test
 
 ```sh
