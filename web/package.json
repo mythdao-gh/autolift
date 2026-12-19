@@ -9,7 +9,7 @@
     "check": "node node_modules/svelte-check/bin/svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@mythdao/contract-api": "github:mythdao-gh/eth-utils#62bf7f46730d8123916250e81458468995f516b1&path:/contract-api",
+    "@mythdao/contract-api": "github:mythdao-gh/eth-utils#39bd31f726095c96dc20c8be5bc42aa28e256d2d&path:/contract-api",
     "ethers": "^6.17.0"
   },
   "devDependencies": {
