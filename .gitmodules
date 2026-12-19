@@ -15,4 +15,4 @@
 	url = https://github.com/skalenetwork/slhdsa-solidity
 [submodule "lib/utils"]
 	path = lib/utils
-	url = ../utils
+	url = https://github.com/mythdao-gh/eth-utils
