@@ -11,8 +11,8 @@
   "dependencies": {
     "ethers": "^6.17.0",
     "m3-svelte": "^7.2.1",
-    "@mythdao/ext-build": "github:mythdao-gh/eth-utils#39bd31f726095c96dc20c8be5bc42aa28e256d2d&path:/extbuild",
-    "@mythdao/flow-encoding": "github:mythdao-gh/eth-utils#39bd31f726095c96dc20c8be5bc42aa28e256d2d&path:/encoding"
+    "@mythdao/ext-build": "github:mythdao-gh/eth-utils#3a338bc23cc3635c83a5c728b6ea7976290930e2&path:/extbuild",
+    "@mythdao/flow-encoding": "github:mythdao-gh/eth-utils#3a338bc23cc3635c83a5c728b6ea7976290930e2&path:/encoding"
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^3.0.0",
