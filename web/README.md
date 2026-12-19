@@ -1,7 +1,7 @@
 # autolift panel
 
 Deployment panel for the Autolift Store/Cell stack (master plan §6.4 T-4.4):
-Svelte 5 + m3-svelte + ethers, consuming @gkgo/deploy-kit.
+Svelte 5 + m3-svelte + ethers, consuming @mythdao/deploy-kit.
 
 - Deploys the Store implementation + StoreProxy(implementation, owner) —
   byte-identical to `forge build` output injected by `scripts/panel-bytecode.mjs`.

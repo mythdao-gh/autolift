@@ -10,7 +10,7 @@ const root = path.resolve(here, "..");
 const wallitifyExt = path.resolve(root, "../../wallitify/extension");
 
 // The stub bundle (shared internals: the EIP-1193 MAIN-world provider).
-execSync("pnpm --filter @gkgo/wallet-stub build", {
+execSync("pnpm --filter @mythdao/wallet-stub build", {
   cwd: path.resolve(wallitifyExt, ".."),
   stdio: "inherit",
 });

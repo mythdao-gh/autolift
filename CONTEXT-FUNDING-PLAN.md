@@ -491,7 +491,7 @@ float for `bond >> 5` settle fees on statement-bearing flows.
 
 - **wallitify MV3 extension** — merged EIP-1193 provider, Svelte 5 + m3-svelte UI,
   approval-popup flow; wallet protocol seam with typed request kinds.
-- **`@gkgo/wallet-adapters` `cellAdapter`** — `Store.newCellProxy` factory, ERC-7821
+- **`@mythdao/wallet-adapters` `cellAdapter`** — `Store.newCellProxy` factory, ERC-7821
   batch, ERC-1271 `raw` (SLH-DSA). Proven by P5 + T-6.4.
 - **The T-6.4 e2e harness** and **in-browser SLH-DSA** (`@noble/post-quantum/slh-dsa.js`,
   interop forge-pinned).

@@ -1,0 +1,4 @@
+packages: []
+
+# @mythdao/* come from pinned git commits (subdirectories of eth-utils).
+blockExoticSubdeps: false

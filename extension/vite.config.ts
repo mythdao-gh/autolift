@@ -19,12 +19,15 @@ export default defineConfig({
     alias: {
       "m3-svelte-styles": m3etc("styles.css"),
       "m3-svelte-recommended-styles": m3etc("recommended-styles.css"),
-      // The shared sources resolve @gkgo/* workspace packages from wallitify's tree
+      // The shared sources resolve @mythdao/* workspace packages from wallitify's tree
       // (subpath exports mapped explicitly — vite aliases don't apply exports maps).
-      "@gkgo/wallet-protocol": fileURLToPath(new URL("../../wallitify/packages/protocol/src/index.ts", import.meta.url)),
-      "@gkgo/wallet-adapters/erc4337": fileURLToPath(new URL("../../wallitify/packages/adapters/src/erc4337/index.ts", import.meta.url)),
-      "@gkgo/wallet-adapters/signer": fileURLToPath(new URL("../../wallitify/packages/adapters/src/signer.ts", import.meta.url)),
-      "@gkgo/wallet-adapters": fileURLToPath(new URL("../../wallitify/packages/adapters/src/index.ts", import.meta.url)),
+      // wallitify's shared extension sources import the pinned package; resolve it
+      // from this app's own node_modules (they share source, not a workspace).
+      "@mythdao/flow-encoding": fileURLToPath(new URL("./node_modules/@mythdao/flow-encoding/dist/index.js", import.meta.url)),
+      "@mythdao/wallet-protocol": fileURLToPath(new URL("../../wallitify/packages/protocol/src/index.ts", import.meta.url)),
+      "@mythdao/wallet-adapters/erc4337": fileURLToPath(new URL("../../wallitify/packages/adapters/src/erc4337/index.ts", import.meta.url)),
+      "@mythdao/wallet-adapters/signer": fileURLToPath(new URL("../../wallitify/packages/adapters/src/signer.ts", import.meta.url)),
+      "@mythdao/wallet-adapters": fileURLToPath(new URL("../../wallitify/packages/adapters/src/index.ts", import.meta.url)),
     },
   },
   build: {

@@ -1,6 +1,6 @@
 // Package the extension for chromium + firefox: per-target materialization,
 // store zips, sideload docs. Run AFTER `pnpm build` (needs dist/).
-import { materialize, packageTargets } from "@gkgo/ext-build";
+import { materialize, packageTargets } from "@mythdao/ext-build";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

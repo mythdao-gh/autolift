@@ -1,5 +1,5 @@
 {
-  "name": "@gkgo/autolift-panel",
+  "name": "@mythdao/autolift-panel",
   "private": true,
   "version": "0.0.1",
   "type": "module",
@@ -7,5 +7,18 @@
     "dev": "node ../scripts/panel-bytecode.mjs && vite",
     "build": "node ../scripts/panel-bytecode.mjs && vite build",
     "check": "node node_modules/svelte-check/bin/svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@mythdao/contract-api": "github:mythdao-gh/eth-utils#62bf7f46730d8123916250e81458468995f516b1&path:/contract-api",
+    "ethers": "^6.17.0"
+  },
+  "devDependencies": {
+    "m3-svelte": "^7.2.1",
+    "svelte": "^5.57.2",
+    "svelte-check": "^4.7.6",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.5",
+    "@safe-global/safe-deployments": "^1.37.65"
   }
 }

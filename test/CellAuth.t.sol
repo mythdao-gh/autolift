@@ -10,7 +10,7 @@ import {Cell} from "../src/Cell.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
-import {MockAuthToken} from "@gkgo-auth/mocks/MockAuthToken.sol";
+import {MockAuthToken} from "@mythdao-auth/mocks/MockAuthToken.sol";
 
 /// U-4: a smart account (autolift Cell) authorizes a token transfer via
 /// ERC-1271 through the shared auth library — no ECDSA anywhere. The Cell's
