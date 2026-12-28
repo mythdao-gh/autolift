@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {StoreState} from "../src/StoreState.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {ApplyCoreBatch} from "../src/ApplyCoreBatch.sol";
@@ -31,7 +32,7 @@ contract ApplyCoreBatchTest is Test {
         MockERC20 impl = new MockERC20();
         vm.etch(COIN, address(impl).code);
         coin = MockERC20(COIN);
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         core = new ApplyCoreBatch();
         FundingCore funding = new FundingCore(address(store));
         vm.startPrank(owner);
@@ -110,7 +111,7 @@ contract ApplyCoreBatchTest is Test {
     /// close an identical obligation with identical effects.
     function test_settle_equivalence() public {
         // --- legacy store (legacy ApplyCore) ---
-        Store legacyStore = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        Store legacyStore = AutoliftFixture.newStore(owner);
         address legacyCore = address(new ApplyCore());
         vm.startPrank(owner);
         legacyStore.setApplyCore(legacyCore);

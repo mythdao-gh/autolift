@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {ApplyCoreBatch} from "../src/ApplyCoreBatch.sol";
 import {FundingCore} from "../src/FundingCore.sol";
 import {Cell} from "../src/Cell.sol";
@@ -30,7 +31,7 @@ contract CellAuthTest is Test {
         MockRiscZeroVerifier verifier = new MockRiscZeroVerifier();
         coin = new MockERC20();
         token = new MockAuthToken();
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         core = new ApplyCoreBatch();
         vm.startPrank(owner);
         store.setApplyCore(address(core));

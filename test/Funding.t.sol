@@ -6,6 +6,7 @@ import {Store} from "../src/Store.sol";
 import {StoreState} from "../src/StoreState.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {Cell} from "../src/Cell.sol";
 import {FundsDataV2} from "../src/FundsDataV2.sol";
 import {FundingCore} from "../src/FundingCore.sol";
@@ -38,7 +39,7 @@ contract FundingTest is Test {
         // hit real code.
         vm.etch(COIN, address(coin).code);
         coin = MockERC20(COIN);
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
         vm.prank(owner);
         store.setApplyCore(applyCore);
@@ -94,7 +95,7 @@ contract FundingTest is Test {
     }
 
     function test_policy_id_must_be_registered() public {
-        Store fresh = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        Store fresh = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore());
         vm.prank(owner);
         fresh.setApplyCore(applyCore);
@@ -148,7 +149,7 @@ contract FundingTest is Test {
     }
 
     function test_native_solvency_enforced() public {
-        Store poor = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        Store poor = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore());
         vm.prank(owner);
         poor.setApplyCore(applyCore);
@@ -169,7 +170,7 @@ contract FundingTest is Test {
     }
 
     function test_payout_solvency_enforced() public {
-        Store poor = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        Store poor = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore());
         vm.prank(owner);
         poor.setApplyCore(applyCore);

@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.13;
-import {BeaconProxy} from "openzeppelin-contracts/contracts/proxy/beacon/BeaconProxy.sol";
-import {ERC1967Proxy} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol";
-import {Store} from "./Store.sol";
-contract StoreProxy is ERC1967Proxy{
-    constructor(address implementation, address owner) ERC1967Proxy(implementation, abi.encodeWithSignature("_initialize(address)",owner)){
+import {GovernedProxy} from "governance/GovernedProxy.sol";
 
-    }
+/// StoreProxy — a `GovernedProxy` over the `MultiBeacon` id `autolift.Store`
+/// (G-6). The Store core is a beacon-set member; implementation swaps are the
+/// beacon's governance structure's decision, not an in-core `upgrade` call.
+contract StoreProxy is GovernedProxy {
+    bytes32 internal constant STORE_ID = keccak256("autolift.Store");
+
+    constructor(address beacon, address owner)
+        GovernedProxy(beacon, STORE_ID, abi.encodeWithSignature("_initialize(address,address)", owner, beacon))
+    {}
 }

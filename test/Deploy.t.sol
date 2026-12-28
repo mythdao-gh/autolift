@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {Cell} from "../src/Cell.sol";
 import {CellProxy} from "../src/CellProxy.sol";
 import {DeployScript} from "../script/Deploy.s.sol";
@@ -33,7 +34,7 @@ contract DeployScriptTest is Test {
         assertEq(store.owner(), safeLike, "proxy owner must be the explicit OWNER");
         vm.prank(safeLike);
         vm.expectRevert();
-        store._initialize(safeLike);
+        store._initialize(safeLike, address(0));
     }
 
     /// CONFIG=1 with mainnet defaults: setConfig runs from the owner and stores the
@@ -69,7 +70,8 @@ contract DeployScriptTest is Test {
     /// (code-presence checks) before touching the Store.
     function test_configure_requires_image_id() public {
         MockRiscZeroVerifier verifier = new MockRiscZeroVerifier();
-        StoreProxy proxy = new StoreProxy(address(new Store()), deployer);
+        Store store0 = AutoliftFixture.newStore(deployer);
+        StoreProxy proxy = StoreProxy(payable(address(store0)));
         address applyCore = address(new ApplyCore());
         vm.prank(deployer);
         Store(payable(address(proxy))).setApplyCore(applyCore);

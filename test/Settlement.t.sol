@@ -6,6 +6,7 @@ import {Store} from "../src/Store.sol";
 import {StoreState} from "../src/StoreState.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {Cell} from "../src/Cell.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
@@ -38,7 +39,7 @@ contract SettlementTest is Test {
         vm.etch(COIN, address(new MockERC20()).code);
         oov3 = new MockOOV3(IERC20(COIN), 320); // bond 320 ⇒ fee = bond>>5 = 10
         oov3.setLiveness(0); // immediate settlement; lifecycle liveness lives in Externs.t.sol
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
         vm.prank(owner);
         store.setApplyCore(applyCore);

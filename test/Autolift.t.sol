@@ -7,6 +7,7 @@ import {Store} from "../src/Store.sol";
 import {StoreState} from "../src/StoreState.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {Cell} from "../src/Cell.sol";
 import {CellProxy} from "../src/CellProxy.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
@@ -14,6 +15,7 @@ import {MockERC20} from "./mocks/MockERC20.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {ERC1967Utils} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol";
+import {MultiBeacon} from "governance/MultiBeacon.sol";
 import {ERC7579Utils} from "openzeppelin-contracts/contracts/account/utils/draft-ERC7579Utils.sol";
 import {Execution} from "openzeppelin-contracts/contracts/interfaces/draft-IERC7579.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
@@ -47,7 +49,7 @@ contract AutoliftTest is Test {
 
         verifier = new MockRiscZeroVerifier();
         dummyOov3 = OptimisticOracleV3Interface(address(uint160(uint256(keccak256("dummy oov3")))));
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
         vm.prank(owner);
         store.setApplyCore(applyCore);
@@ -65,7 +67,7 @@ contract AutoliftTest is Test {
     function test_reinitialization_reverts() public {
         vm.prank(stranger);
         vm.expectRevert();
-        store._initialize(stranger);
+        store._initialize(stranger, address(0));
     }
 
     /// B-4: verifier/imageId/OOV3 are per-chain config, owner-gated.
@@ -80,16 +82,21 @@ contract AutoliftTest is Test {
         store.setConfig(verifier, bytes32(uint256(2)), dummyOov3);
     }
 
-    function test_upgrade_only_owner() public {
-        address implBefore = _storeImplementation();
+    /// G-6: there is no in-core upgrade path. The Store core is a MultiBeacon id;
+    /// only the beacon's governance structure can swap it, and the Core's own
+    /// owner key cannot.
+    function test_upgrade_isOnlyThroughTheBeaconStructure() public {
+
+        // the swap goes through the beacon and is gated by the structure
+        address nextImpl = address(new Store());
+        MultiBeacon b = MultiBeacon(store.beacon());
         vm.prank(stranger);
         vm.expectRevert();
-        store.upgrade(address(new Store()), "");
-
-        address nextImpl = address(new Store()); // deploy before pranking: CREATE would consume the prank
+        b.setImplementation(keccak256("autolift.Store"), nextImpl, "");
         vm.prank(owner);
-        store.upgrade(nextImpl, "");
-        assertNotEq(_storeImplementation(), implBefore);
+        b.setImplementation(keccak256("autolift.Store"), nextImpl, "");
+        // the same proxy now runs the new core (its beacon-resolved implementation)
+        assertEq(b.implementation(keccak256("autolift.Store")), nextImpl);
     }
 
     // ── Store: cell registry ────────────────────────────────────────────────

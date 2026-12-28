@@ -9,6 +9,8 @@ import {FundingCore} from "../src/FundingCore.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {Store} from "../src/Store.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftBeacon} from "../src/AutoliftBeacon.sol";
+import {Cell} from "../src/Cell.sol";
 
 /// Deploys Store behind StoreProxy(implementation, OWNER) and configures the
 /// per-chain proof/oracle stack.
@@ -62,7 +64,8 @@ contract DeployScript is Script {
         vm.startBroadcast();
 
         Store implementation = new Store();
-        proxy = new StoreProxy(address(implementation), owner);
+        AutoliftBeacon ab = new AutoliftBeacon(owner, address(implementation), address(new Cell()));
+        proxy = new StoreProxy(address(ab.beacon()), owner);
         // The funding ledger deploys against the proxy address; the owner wires it with
         // setFundingCore (alongside setConfig — Configure.s.sol, owner-signed).
         FundingCore core = new FundingCore(address(proxy));

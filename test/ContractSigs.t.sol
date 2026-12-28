@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {Cell} from "../src/Cell.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
@@ -27,7 +28,7 @@ contract ContractSigsTest is Test {
     function setUp() public {
         verifier = new MockRiscZeroVerifier();
         coin = new MockERC20();
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
         vm.prank(owner);
         store.setApplyCore(applyCore);
@@ -89,7 +90,7 @@ contract ContractSigsTest is Test {
 
     function test_store_owner_can_be_a_contract() public {
         ContractAdmin admin = new ContractAdmin();
-        Store governed = Store(payable(address(new StoreProxy(address(new Store()), address(admin)))));
+        Store governed = AutoliftFixture.newStore(address(admin));
         address applyCore = address(new ApplyCore());
         vm.prank(address(admin));
         governed.setApplyCore(applyCore);

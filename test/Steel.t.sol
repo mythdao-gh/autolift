@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
 import {StoreState} from "../src/StoreState.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {FundingCore} from "../src/FundingCore.sol";
 import {Cell} from "../src/Cell.sol";
@@ -25,7 +26,7 @@ contract SteelTest is Test {
 
     function setUp() public {
         verifier = new MockRiscZeroVerifier();
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore());
         FundingCore core = new FundingCore(address(store));
         vm.startPrank(owner);
@@ -131,7 +132,7 @@ contract SteelTest is Test {
     }
 
     function test_unwired_apply_core_fails_closed() public {
-        Store bare = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        Store bare = AutoliftFixture.newStore(owner);
         vm.prank(owner);
         bare.setConfig(verifier, bytes32(uint256(1)), OptimisticOracleV3Interface(makeAddr("oov3")));
         vm.expectRevert("apply core not configured");

@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Store} from "../src/Store.sol";
 import {ApplyCore} from "../src/ApplyCore.sol";
 import {StoreProxy} from "../src/StoreProxy.sol";
+import {AutoliftFixture} from "./mocks/AutoliftFixture.sol";
 import {Cell} from "../src/Cell.sol";
 import {MockRiscZeroVerifier} from "./mocks/MockRiscZeroVerifier.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
@@ -32,7 +33,7 @@ contract ExternsTest is Test {
         bond = new MockERC20();
         oov3 = new MockOOV3(IERC20(address(bond)), BOND);
         oov3.setLiveness(1 hours);
-        store = Store(payable(address(new StoreProxy(address(new Store()), owner))));
+        store = AutoliftFixture.newStore(owner);
         address applyCore = address(new ApplyCore()); // deploy before pranking: CREATE consumes it
         vm.prank(owner);
         store.setApplyCore(applyCore);

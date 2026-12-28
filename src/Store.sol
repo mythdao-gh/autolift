@@ -6,18 +6,21 @@ import {SignatureChecker} from "openzeppelin-contracts/contracts/utils/cryptogra
 import {Strings} from "openzeppelin-contracts/contracts/utils/Strings.sol";
 import {IBeacon} from "openzeppelin-contracts/contracts/proxy/beacon/IBeacon.sol";
 import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
-import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/access/OwnableUpgradeable.sol";
-import {ERC1967Utils} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol";
+
 import {Cell} from "./Cell.sol";
 import {CellProxy} from "./CellProxy.sol";
 import {FundsDataV2} from "./FundsDataV2.sol";
 import {FundingCore} from "./FundingCore.sol";
 import {StoreState} from "./StoreState.sol";
+import {IGovernanceAuthority} from "governance/IGovernanceAuthority.sol";
+import {IMultiBeacon} from "governance/IMultiBeacon.sol";
 import {ApplyCore} from "./ApplyCore.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
 import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/interfaces/OptimisticOracleV3Interface.sol";
 
 contract Store is IBeacon, StoreState{
+    bytes32 internal constant CELL_ID = keccak256("autolift.Cell");
+    IMultiBeacon internal beacon_;
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
         _disableInitializers();
@@ -47,9 +50,50 @@ contract Store is IBeacon, StoreState{
     function setApplyCore(address core) external onlyOwner{
         applyCore = core;
     }
-    function _initialize(address owner) external initializer{
-        __Ownable_init(owner);
-        prototypeCell = new Cell();
+    /// @param owner bootstrap config owner (may hand over to an authority)
+    /// @param beacon the MultiBeacon serving the Store + Cell set
+    function _initialize(address owner, address beacon) external initializer{
+        bootstrapOwner = owner;
+        beacon_ = IMultiBeacon(beacon);
+    }
+
+    /// @notice The MultiBeacon this Store+Cell set lives on.
+    function beacon() external view returns (address) {
+        return address(beacon_);
+    }
+
+    /// @dev kept for storage-layout stability with the old prototype slot
+    function prototypeCellAddress() external view returns (address) {
+        return address(prototypeCell);
+    }
+
+    /// @notice G-6: the config gate. `bootstrapOwner` while no authority is set,
+    ///         then the authority object (a governance object: executor/committee).
+    modifier onlyOwner() {
+        address a = configAuthority;
+        if (a == address(0)) {
+            require(msg.sender == bootstrapOwner, "not owner");
+        } else {
+            (bool ok, bytes memory ret) =
+                a.staticcall(abi.encodeCall(IGovernanceAuthority.isAuthorized, (address(this), msg.sender, msg.sig, msg.data)));
+            require(ok && ret.length >= 32 && abi.decode(ret, (bool)), "not owner");
+        }
+        _;
+    }
+
+    /// @notice The bootstrap owner (0 once handed to an authority).
+    function owner() external view returns (address) {
+        return configAuthority == address(0) ? bootstrapOwner : address(0);
+    }
+
+    function authority() external view returns (address) {
+        return configAuthority;
+    }
+
+    /// @notice Hand the config gate to a governance authority (owner-only, once).
+    function setAuthority(address next) external onlyOwner {
+        require(next != address(0), "zero authority");
+        configAuthority = next;
     }
     function setFundingCore(FundingCore core) external onlyOwner{
         require(address(core.store()) == address(this), "core must point at this Store");
@@ -64,9 +108,11 @@ contract Store is IBeacon, StoreState{
         oov3 = oov3_;
         emit ConfigSet(verifier_, imageId_, oov3_);
     }
-    function upgrade(address newStoreImplementation, bytes calldata data) external onlyOwner{
-        ERC1967Utils.upgradeToAndCall(newStoreImplementation, data);
-    }
+    // G-6: the in-core upgrade path is gone — the implementation is the
+    // MultiBeacon's id `autolift.Store`, swapped by the beacon's governance
+    // structure (never by an in-core owner key, and never by writing the
+    // ERC-1967 implementation slot: a GovernedProxy reads the beacon, so such a
+    // write would be a silent no-op).
     /// @notice The Store holds native ETH for gas-float advances and ERC20 coins for
     /// refund/reward payouts; anyone may seed it (funding source, plan §2.1).
     receive() external payable{}
@@ -82,15 +128,17 @@ contract Store is IBeacon, StoreState{
         fundingCore.revokePolicy(policyId);
         emit PolicyRevoked(policyId);
     }
+    /// @notice The Cell core (the beacon id `autolift.Cell`) — the old
+    ///         IBeacon surface kept for `CellProxy`/readers.
     function implementation() external view returns (address){
-        return address(prototypeCell);
+        return beacon_.implementation(CELL_ID);
     }
     function pkOfSender() external view returns(bytes memory pubkey){
         pubkey = cellPubKeys[Cell(payable(msg.sender))];
         require(pubkey.length != 0);
     }
     function newCellProxy(bytes calldata pubkey) external returns(CellProxy proxy){
-        proxy = new CellProxy{salt:keccak256(abi.encodePacked(pubkey))}(this);
+        proxy = new CellProxy{salt:keccak256(abi.encodePacked(pubkey))}(address(beacon_), address(this));
         cellPubKeys[Cell(payable(address(proxy)))] = pubkey;
     }
     function sig(uint256 i) external view returns (bool){

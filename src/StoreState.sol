@@ -2,7 +2,7 @@
 pragma solidity ^0.8.13;
 
 import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
-import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/access/OwnableUpgradeable.sol";
+import {IGovernanceAuthority} from "governance/IGovernanceAuthority.sol";
 import {Cell} from "./Cell.sol";
 import {FundingCore} from "./FundingCore.sol";
 import {IRiscZeroVerifier} from "risc0-ethereum/contracts/src/IRiscZeroVerifier.sol";
@@ -13,7 +13,13 @@ import {OptimisticOracleV3Interface} from "uma-protocol/optimistic-oracle-v3/int
 /// (the Store is at EIP-170's edge; applyActions lives in ApplyCore so its bytecode
 /// does not count against the Store's 24 KiB). Declaration order here IS the storage
 /// layout — never reorder.
-abstract contract StoreState is Initializable, OwnableUpgradeable {
+abstract contract StoreState is Initializable {
+    /// G-6: the config gate is an injected governance authority (a
+    /// GovernanceExecutor via FutarchyStructure/Committee, or an OwnedAuthority
+    /// during bootstrap). address(0) authorizes nobody — fail closed.
+    address internal configAuthority;
+    /// bootstrap owner: may configure only while `configAuthority == address(0)`
+    address internal bootstrapOwner;
     struct Request{
         bytes fundsData;
         Cell cell;

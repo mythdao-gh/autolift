@@ -1,4 +1,6 @@
 [profile.default]
+remappings = ["governance/=../utils/governance/src/"]
+allow_paths = ["../utils/governance"]
 src = "src"
 out = "out"
 libs = ["lib"]
